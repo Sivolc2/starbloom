@@ -60,9 +60,10 @@ test("accept writes [field:: value] to the block's last line and drops the sugge
 });
 
 test("accept returns 409 when the block is gone, 404 for missing notes, 400 for bad input", async () => {
-  const { engine, host } = setup();
+  const { engine, host, root } = setup();
   const b = (await engine.blocks("", {})).find((x) => x.text.startsWith("Totally unrelated"))!;
   host.files.set(b.path, host.files.get(b.path)!.replace("Totally unrelated sentence about lunch plates.", "Rewritten line entirely."));
+  (await import("node:fs")).writeFileSync(join(root, b.path), host.files.get(b.path)!); // labels are applied to the file on disk
   engine.invalidate(b.path);
   await assert.rejects(engine.label({ path: b.path, blockId: b.id, field: "kind", value: "log", action: "accept" }), (e: any) => e instanceof HttpError && e.status === 409);
   await assert.rejects(engine.label({ path: "nope.md", blockId: "x", field: "kind", value: "log", action: "accept" }), (e: any) => e.status === 404);
@@ -177,4 +178,47 @@ test("demo vault: classifies and clusters daily notes end to end (on a temp copy
   assert.ok(decisions.length >= 5);
   const cls: any = await engine.classify({ field: "kind", query: "path:Daily/" });
   assert.ok(typeof cls.method === "string");
+});
+
+test("concurrent accepts on one note both land (writes are serialised per note)", async () => {
+  const { engine, host } = setup();
+  const blocks = await engine.blocks("", {});
+  const a = blocks.find((b) => b.text.startsWith("Decided to commit to weekly"))!;
+  const b = blocks.find((x) => x.text.startsWith("I wonder why the compost"))!;
+  assert.equal(a.path, b.path);
+  const write = host.writeNote.bind(host);
+  host.writeNote = async (p, c) => { await new Promise((r) => setTimeout(r, 15)); return write(p, c); }; // widen the read-modify-write window
+  await Promise.all([
+    engine.label({ path: a.path, blockId: a.id, field: "kind", value: "decision", action: "accept" }),
+    engine.label({ path: b.path, blockId: b.id, field: "kind", value: "question", action: "accept" }),
+  ]);
+  const text = host.files.get(a.path)!;
+  assert.match(text, /Decided to commit to weekly planning\. \[kind:: decision\]/);
+  assert.match(text, /I wonder why the compost smells sour\. \[kind:: question\]/);
+});
+
+test("concurrent dismissals all reach the sidecar", async () => {
+  const { engine, root } = setup();
+  const blocks = await engine.blocks("", {});
+  const [a, b] = [blocks[0], blocks[1]];
+  await Promise.all([
+    engine.label({ path: a.path, blockId: a.id, field: "kind", value: "x", action: "dismiss" }),
+    engine.label({ path: b.path, blockId: b.id, field: "kind", value: "y", action: "dismiss" }),
+  ]);
+  const side = JSON.parse(readFileSync(join(root, ".starbloom", "labels.json"), "utf8"));
+  assert.equal(Object.keys(side).length, 2);
+});
+
+test("accept builds on what is on disk, not the cache: an unindexed outside edit survives", async () => {
+  const { engine, host, root } = setup();
+  const { writeFileSync } = await import("node:fs");
+  const t = (await engine.blocks("", {})).find((b) => b.text.startsWith("Totally unrelated"))!;
+  const onDisk = host.files.get(t.path)! + "\nAdded outside the app.\n";
+  writeFileSync(join(root, t.path), onDisk); // the watcher has not seen this: host cache and index are stale
+  await engine.label({ path: t.path, blockId: t.id, field: "kind", value: "log", action: "accept" });
+  const final = readFileSync(join(root, t.path), "utf8");
+  assert.match(final, /Totally unrelated sentence about lunch plates\. \[kind:: log\]/);
+  assert.match(final, /Added outside the app\./, "the outside edit was not overwritten");
+  await assert.rejects(engine.label({ path: "../escape.md", blockId: t.id, field: "kind", value: "log", action: "accept" }), (e: any) => e.status === 400);
+  await assert.rejects(engine.label({ path: "Missing.md", blockId: t.id, field: "kind", value: "log", action: "accept" }), (e: any) => e.status === 404);
 });

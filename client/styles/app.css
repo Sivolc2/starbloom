@@ -231,7 +231,7 @@ mark { background: var(--hl); color: inherit; border-radius: 2px; }
 .boot-error .hint { font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
 
 /* narrow screens: sidebars overlay the centre */
-@media (max-width: 760px) {
+@media (max-width: 900px) {
   .sidebar { position: absolute; top: 0; bottom: 0; z-index: 20; box-shadow: var(--shadow-pop); max-width: 88vw; }
   .sidebar.left { left: 0; }
   .sidebar.right { right: 0; }

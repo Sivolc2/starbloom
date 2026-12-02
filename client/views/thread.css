@@ -50,3 +50,6 @@
 .ct-panel a:hover { color: var(--accent); }
 .ct-panel .ct-dim { color: var(--muted); }
 .ct-panel .ct-btn { margin-top: 10px; }
+.ct-month-undated { color: var(--accent); border-bottom-color: var(--accent); }
+.ct-summary { flex: none; margin: 0; max-height: 30%; overflow-y: auto; }
+.ct-btn[disabled] { opacity: .5; cursor: not-allowed; }

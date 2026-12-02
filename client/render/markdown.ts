@@ -75,6 +75,22 @@ md.inline.ruler.before("emphasis", "hashtag", (state, silent) => {
 });
 md.renderer.rules.hashtag = (tokens, idx) => `<a class="tag" href="#" data-tag="${esc(tokens[idx].content)}">#${esc(tokens[idx].content)}</a>`;
 
+// ---- inline fields: [key:: value] and (key:: value) ----
+md.inline.ruler.before("link", "inline_field", (state, silent) => {
+  const src = state.src, pos = state.pos;
+  const c = src.charCodeAt(pos);
+  if (c !== 0x5b && c !== 0x28) return false;
+  const m = /^[\[(]([\p{L}_][\p{L}\p{N}_ \-]{0,40}?)::[ \t]*([^\])\n]{0,500})[\])]/u.exec(src.slice(pos, pos + 600));
+  if (!m) return false;
+  if (!silent) { const t = state.push("inline_field", "", 0); t.meta = { key: m[1].trim(), value: m[2].trim() }; }
+  state.pos += m[0].length;
+  return true;
+});
+md.renderer.rules.inline_field = (tokens, idx) => {
+  const { key, value } = tokens[idx].meta as { key: string; value: string };
+  return `<span class="field-chip"><span class="field-key">${esc(key)}</span>${esc(value)}</span>`;
+};
+
 // ---- ==highlight== ----
 md.inline.ruler.before("emphasis", "highlight", (state, silent) => {
   const src = state.src, start = state.pos;
@@ -156,11 +172,24 @@ md.renderer.rules.blockquote_open = (tokens, idx, o, env: any, self) => {
   const c = tokens[idx].meta?.callout as { type: string; fold: string; title: string } | undefined;
   const line = tokens[idx].map ? ` data-line="${tokens[idx].map![0] + env.lineOffset}"` : "";
   if (!c) return `<blockquote${line}>`;
-  const title = c.title ? md.renderInline(c.title, env) : esc(c.type.charAt(0).toUpperCase() + c.type.slice(1));
+  const title = c.title ? md.renderInline(c.title, { ...env, footnotes: undefined }) : esc(c.type.charAt(0).toUpperCase() + c.type.slice(1));
   const fold = c.fold ? ` data-fold="${c.fold}"${c.fold === "-" ? ' class="callout collapsed"' : ' class="callout"'}` : ' class="callout"';
   return `<blockquote${fold} data-callout="${esc(c.type)}"${line}><div class="callout-title"><span class="callout-icon"></span><span class="callout-title-text">${title}</span></div><div class="callout-body">`;
 };
 md.renderer.rules.blockquote_close = (tokens, idx) => (tokens[idx].meta?.callout ? "</div></blockquote>" : "</blockquote>");
+
+// ---- block ids: a trailing ` ^id` is an anchor, not text ----
+md.core.ruler.before("inline", "block_ids", (state) => {
+  const t = state.tokens;
+  for (let i = 0; i < t.length; i++) {
+    if (t[i].type !== "inline") continue;
+    const c = t[i].content;
+    const m = /(?:^|[ \t])\^[A-Za-z0-9-]+[ \t]*$/.exec(c);
+    if (!m) continue;
+    t[i].content = c.slice(0, m.index);
+    if (!t[i].content.trim() && t[i - 1]?.type === "paragraph_open" && t[i + 1]?.type === "paragraph_close") { t[i - 1].hidden = true; t[i + 1].hidden = true; }
+  }
+});
 
 // ---- tasks and source line numbers ----
 md.core.ruler.push("tasks_and_lines", (state) => {
@@ -263,7 +292,7 @@ export function extractSection(text: string, subpath: string): string | null {
     if (li) {
       while (to < lines.length && lines[to].trim() && (/^\s*/.exec(lines[to])![0].length > li[1].length)) to++;
     } else {
-      while (from > 0 && lines[from - 1].trim()) from--;
+      while (from > 0 && lines[from - 1].trim() && !/^#{1,6}[ \t]/.test(lines[from - 1]) && !/^\s*(```|~~~)/.test(lines[from - 1])) from--;
     }
     const out = lines.slice(from, to);
     out[at - from] = out[at - from].replace(re, "");
@@ -340,11 +369,16 @@ async function fillEmbed(el: HTMLElement, ctx: RenderCtx, disposables: Disposabl
   }
 }
 
+/** Split an md-link href into path and subpath on the first literal '#', then decode each part. */
+function splitHref(href: string): { target: string; subpath: string } {
+  const i = href.indexOf("#");
+  const dec = (x: string) => { try { return decodeURIComponent(x); } catch { return x; } };
+  return i < 0 ? { target: dec(href), subpath: "" } : { target: dec(href.slice(0, i)), subpath: dec(href.slice(i + 1)) };
+}
+
 function resolveLocalSrc(app: AppInternal, path: string, src: string): string | null {
   if (!src || /^([a-z][a-z0-9+.-]*:|\/\/|\/api\/)/i.test(src)) return null;
-  let t = src;
-  try { t = decodeURIComponent(src); } catch { /* keep */ }
-  const r = app.index.resolve(t.split("#")[0], path, "md");
+  const r = app.index.resolve(splitHref(src).target, path, "md");
   return r ? app.api.rawUrl(r) : null;
 }
 
@@ -392,11 +426,10 @@ export async function renderInto(el: HTMLElement, src: string, ctx: RenderCtx): 
     const href = a.getAttribute("href") ?? "";
     if (a.classList.contains("wikilink") || a.classList.contains("tag") || href === "#" || /^([a-z][a-z0-9+.-]*:|\/\/)/i.test(href)) return;
     if (href.startsWith("#")) return; // footnotes / in-page anchors
-    let t = href;
-    try { t = decodeURIComponent(href); } catch { /* keep */ }
-    const r = app.index.resolve(t.split("#")[0], ctx.path, "md");
+    const { target, subpath } = splitHref(href);
+    const r = app.index.resolve(target, ctx.path, "md");
     a.classList.add("internal-link");
-    if (r) { a.dataset.path = r; a.dataset.subpath = t.includes("#") ? t.slice(t.indexOf("#") + 1) : ""; } else a.classList.add("unresolved");
+    if (r) { a.dataset.path = r; a.dataset.subpath = subpath; } else a.classList.add("unresolved");
     a.setAttribute("href", "#");
   });
 

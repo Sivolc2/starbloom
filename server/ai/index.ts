@@ -54,7 +54,16 @@ export function createAiRoutes(host: AiHost, engine: AiEngine = new AiEngine(hos
             query: typeof b.query === "string" ? b.query : undefined,
             k: typeof b.k === "number" ? b.k : undefined,
             name: b.name === true,
+            granularity: b.granularity === "notes" ? "notes" : "passages",
+            headings: typeof b.headings === "boolean" ? b.headings : undefined,
           }));
+          break;
+        }
+        case "/api/ai/summarize": {
+          need("POST");
+          const b = await readBody(req);
+          const blockIds = Array.isArray(b.blockIds) ? b.blockIds.filter((x: unknown): x is string => typeof x === "string") : undefined;
+          send(res, 200, await engine.summarize({ query: typeof b.query === "string" ? b.query : undefined, blockIds }));
           break;
         }
         case "/api/ai/related": {

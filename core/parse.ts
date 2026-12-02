@@ -75,19 +75,54 @@ export function maskCode(src: string): string {
   const fence = /^([ \t]*)(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^\1?\2[ \t]*$|(?![\s\S]))/gm;
   let m: RegExpExecArray | null;
   while ((m = fence.exec(src))) blank(m.index, m.index + m[0].length);
+  // inline code: a run of N backticks closes at the next run of exactly N (CommonMark), found in linear time
   const masked1 = out.join("");
-  // inline code
-  const inline = /(`+)(?!`)[\s\S]*?[^`]\1(?!`)/g;
-  while ((m = inline.exec(masked1))) blank(m.index, m.index + m[0].length);
-  // display math and comments
-  const other = /\$\$[\s\S]*?\$\$|%%[\s\S]*?%%|<!--[\s\S]*?-->/g;
+  const runs: { at: number; len: number }[] = [];
+  for (let i = 0; i < masked1.length;) {
+    if (masked1.charCodeAt(i) !== 96) { i++; continue; }
+    let j = i;
+    while (masked1.charCodeAt(j) === 96) j++;
+    runs.push({ at: i, len: j - i });
+    i = j;
+  }
+  const byLen = new Map<number, number[]>();
+  runs.forEach((r, k) => { const l = byLen.get(r.len); if (l) l.push(k); else byLen.set(r.len, [k]); });
+  const ptr = new Map<number, number>();
+  for (let k = 0; k < runs.length; k++) {
+    const list = byLen.get(runs[k].len)!;
+    let p = ptr.get(runs[k].len) ?? 0;
+    while (p < list.length && list[p] <= k) p++;
+    ptr.set(runs[k].len, p);
+    if (p >= list.length) continue;
+    const close = runs[list[p]];
+    blank(runs[k].at, close.at + close.len);
+    k = list[p];
+  }
+  // display math and comments: leftmost opener wins; a delimiter with no closer left can never match again
   const masked2 = out.join("");
-  while ((m = other.exec(masked2))) blank(m.index, m.index + m[0].length);
+  const kinds = [{ open: "$$", close: "$$" }, { open: "%%", close: "%%" }, { open: "<!--", close: "-->" }];
+  const next = kinds.map(() => -1);
+  const dead = kinds.map(() => false);
+  let pos = 0;
+  for (;;) {
+    let best = -1, at = Infinity;
+    for (let k = 0; k < kinds.length; k++) {
+      if (dead[k]) continue;
+      if (next[k] < pos) { next[k] = masked2.indexOf(kinds[k].open, pos); if (next[k] < 0) { dead[k] = true; continue; } }
+      if (next[k] < at) { at = next[k]; best = k; }
+    }
+    if (best < 0) break;
+    const k = kinds[best];
+    const end = masked2.indexOf(k.close, at + k.open.length);
+    if (end < 0) { dead[best] = true; continue; }
+    blank(at, end + k.close.length);
+    pos = end + k.close.length;
+  }
   return out.join("");
 }
 
 export const WIKILINK_RE = /(!?)\[\[([^\[\]\n]*?)\]\]/g;
-const MDLINK_RE = /(!?)\[((?:[^\[\]\n]|\[[^\[\]\n]*\])*)\]\(\s*(<[^>\n]+>|[^)\s]+)(?:\s+"[^"\n]*")?\s*\)/g;
+const MDLINK_RE = /(!?)\[((?:[^\[\]\n]|\[[^\[\]\n]*\])*)\]\(\s*(<[^>\n]{1,1000}>|[^)\s]{1,1000})(?:\s+"[^"\n]{0,500}")?\s*\)/g;
 // A tag needs a non-digit char, may nest with '/', and must not follow a word char.
 export const TAG_RE = /(^|[\s(\[{,;])#((?=[\p{L}\p{N}_\-/]*[\p{L}_\-])[\p{L}\p{N}_\-/]+)/gu;
 const URL_SCHEME_RE = /^[a-z][a-z0-9+.\-]*:/i;
@@ -157,11 +192,11 @@ export function parseNote(path: string, src: string): NoteMeta {
     let raw = m[3];
     if (raw.startsWith("<")) raw = raw.slice(1, -1);
     if (URL_SCHEME_RE.test(raw) || raw.startsWith("#") && raw.length < 2) continue;
-    let decoded = raw;
-    try { decoded = decodeURIComponent(raw); } catch { /* keep raw */ }
-    const hash = decoded.indexOf("#");
-    const target = hash >= 0 ? decoded.slice(0, hash) : decoded;
-    const subpath = hash >= 0 ? decoded.slice(hash + 1) : "";
+    // Split on the literal "#" first: an encoded %23 is part of the file name, not a heading anchor.
+    const decode = (x: string) => { try { return decodeURIComponent(x); } catch { return x; } };
+    const hash = raw.indexOf("#");
+    const target = decode(hash >= 0 ? raw.slice(0, hash) : raw);
+    const subpath = hash >= 0 ? decode(raw.slice(hash + 1)) : "";
     if (!target && !subpath) continue;
     links.push({ target, subpath, display: m[2], embed: m[1] === "!", kind: "md",
       line: lineAt(lineStarts, m.index + off), from: m.index + off, to: m.index + off + m[0].length });
@@ -210,7 +245,7 @@ export function parseNote(path: string, src: string): NoteMeta {
     if (b) blocks.push(b[1]);
     const own = /^[ \t]*(?:[-*+][ \t]+)?([\p{L}_][\p{L}\p{N}_ \-]{0,40}?)::[ \t]*(.*)$/u.exec(ml);
     if (own && !/[\[(]/.test(own[1])) fields.push({ key: own[1].trim(), value: own[2].trim(), line: i });
-    const inl = /[\[(]([\p{L}_][\p{L}\p{N}_ \-]{0,40}?)::[ \t]*([^\])\n]*)[\])]/gu;
+    const inl = /[\[(]([\p{L}_][\p{L}\p{N}_ \-]{0,40}?)::[ \t]*([^\])\n]{0,500})[\])]/gu;
     let fm2: RegExpExecArray | null;
     while ((fm2 = inl.exec(ml))) fields.push({ key: fm2[1].trim(), value: fm2[2].trim(), line: i });
   }

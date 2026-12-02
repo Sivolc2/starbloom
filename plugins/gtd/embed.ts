@@ -9,7 +9,7 @@ function renderProjects(app: StarbloomApp, m: GtdModel, host: HTMLElement) {
     host.append(h("div", { class: `gtd-row gtd-project${p.stalled ? " gtd-stalled" : ""}` },
       h("button", { class: "gtd-text", type: "button", text: p.title, onclick: () => void app.workspace.openNote(p.path) }),
       h("span", { class: "gtd-meta" },
-        p.status === "someday" ? chip("someday") : p.stalled ? chip("stalled", "gtd-chip-late") : chip(`${p.nextCount} next`),
+        p.status === "someday" ? chip(`someday · ${p.statusText}`) : p.stalled ? chip("stalled", "gtd-chip-late") : chip(`${p.nextCount} next`),
         p.due ? chip(shortDate(p.due), p.overdue ? "gtd-chip-late" : "") : null)));
   }
 }
@@ -56,7 +56,8 @@ export const nextActionsPanel: PanelSpec = {
       if (project) {
         const tasks: GtdTask[] = [...m.next, ...m.waiting].filter((t) => t.project === project.path);
         root.append(h("div", { class: "gtd-label", text: project.title }));
-        if (project.stalled) root.append(h("p", { class: "gtd-empty gtd-stalled-note", text: "Stalled: this project has no next action." }));
+        if (project.status !== "active") root.append(h("p", { class: "gtd-empty", text: project.status === "someday" ? `Parked (status: ${project.statusText}): its actions are not active. It is listed under Someday / maybe.` : `This project is ${project.statusText}.` }));
+        else if (project.stalled) root.append(h("p", { class: "gtd-empty gtd-stalled-note", text: "Stalled: this project has no next action." }));
         else if (!tasks.length) root.append(h("p", { class: "gtd-empty", text: "No open actions." }));
         for (const t of tasks) root.append(taskRow(app, t, opts));
         return;

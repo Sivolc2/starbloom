@@ -5,9 +5,11 @@ import type { IndexedNote } from "../../core/types.ts";
 import { VaultIndex } from "../../core/vault-index.ts";
 import { matchingPaths } from "./graph-filter.ts";
 import {
-  type DateInfo, dateOf, formatDateLong, monthLabel, weekKey, sortDated, findSection, sectionCounts, sliceLines,
-  paragraphsWithTag, paragraphsWithTerm, neighbours, parseKeyLines, stripFrontmatterText, stripFirstH1, buildMerged, slugTitle,
+  type DateInfo, dateOf, formatDateLong, monthLabel, weekKey, sortDated, sortThread, isUndated, UNDATED_LABEL, findSection, sectionCounts, sliceLines,
+  paragraphsWithTag, paragraphsWithTerm, neighbours, parseKeyLines, stripFrontmatterText, stripFirstH1, slugTitle,
+  bodyRange, titleNames, planMerge,
 } from "./thread-core.ts";
+import { summariseButton } from "./ai-extra.ts";
 import "./thread.css";
 
 export interface ThreadState {
@@ -49,10 +51,16 @@ async function collect(state: ThreadState, app: StarbloomApp): Promise<Entry[]> 
     notes = notes.filter((n) => !!findSection(n.headings, state.section!, Infinity));
   }
   let entries: Entry[] = notes.map((n) => ({ key: n.path, path: n.path, title: n.title, date: dateOf(n, fmt), kind, mtime: n.mtime }));
-  entries = sortDated(entries, state.order ?? "asc");
+  entries = sortThread(entries, state.order ?? "asc");
   if (state.limit && state.limit > 0) entries = entries.slice(0, state.limit);
   return entries;
 }
+
+const groupLabel = (d: DateInfo) => (isUndated(d) ? UNDATED_LABEL : monthLabel(d.iso));
+
+/** The editable body of a whole-note entry: below frontmatter and a leading H1 that repeats the date/title. */
+const noteBody = (e: { path: string; title: string; date: DateInfo }, content: string) =>
+  bodyRange(content, titleNames(e.path, e.title, isUndated(e.date) ? "" : e.date.iso));
 
 function describe(state: ThreadState, app: StarbloomApp): string {
   if (state.tag) return `#${state.tag.replace(/^#/, "")}`;
@@ -73,11 +81,21 @@ export function mountThread(host: HTMLElement, initial: ThreadState, app: Starbl
   const col = document.createElement("div"); col.className = "ct-col";
   scroller.appendChild(col);
   const rail = document.createElement("div"); rail.className = "ct-rail";
+  const summary = document.createElement("div"); summary.className = "ai-summary ct-summary"; summary.hidden = true;
+  let summaryBtn: HTMLElement | null = null;
   main.appendChild(scroller);
   if (!opts.embedded) { main.appendChild(rail); root.appendChild(bar); } else { root.appendChild(bar); }
-  root.appendChild(main);
+  root.append(summary, main);
   host.appendChild(root);
 
+  /** The search that selects this thread's passages (the whole notes of the scope, or the tag/term within it). */
+  const summaryQuery = () => {
+    const scope = scopeQuery(state, app).trim();
+    const tag = state.tag?.trim().replace(/^#/, "");
+    if (!tag) return scope;
+    const known = [...app.index.tagCounts().keys()].some((t) => t.toLowerCase() === tag.toLowerCase());
+    return [scope, known ? `tag:${tag}` : tag].filter(Boolean).join(" ");
+  };
   let entries: Entry[] = [];
   let els: HTMLElement[] = [];
   const bodies: HTMLElement[] = [];
@@ -115,7 +133,12 @@ export function mountThread(host: HTMLElement, initial: ThreadState, app: Starbl
     const clear = state.tag || state.section ? btn("Clear filter", () => { state = { ...state, tag: undefined, section: undefined, mode: "notes" }; void rebuild(); }) : null;
     const end = btn(state.order === "desc" ? "Oldest" : "Latest", () => goto(entries.length - 1));
     const top = btn("Top", () => goto(0));
-    bar.append(q, ...(clear ? [clear] : []), ord, top, end);
+    const merge = btn("Merge…", () => void mergeNotes(app, entries.map((e) => ({ path: e.path, title: e.title, date: e.date }))));
+    merge.title = "Merge every note in this thread into one note (you get a preview first)";
+    merge.disabled = state.mode === "sections" || !!state.tag || entries.length < 2;
+    bar.append(q, ...(clear ? [clear] : []), ord, top, end, merge);
+    if (!summaryBtn) summaryBtn = summariseButton(app, "ct-btn", async () => ({ query: summaryQuery() }), summary);
+    bar.append(summaryBtn);
   }
   function btn(label: string, fn: () => void): HTMLButtonElement {
     const b = document.createElement("button"); b.className = "ct-btn"; b.textContent = label; b.addEventListener("click", fn); return b;
@@ -150,14 +173,20 @@ export function mountThread(host: HTMLElement, initial: ThreadState, app: Starbl
     }, { root: scroller, rootMargin: "700px 0px" });
     let lastMonth = "";
     entries.forEach((e, i) => {
-      const m = monthLabel(e.date.iso);
-      if (m !== lastMonth) { lastMonth = m; const ml = document.createElement("div"); ml.className = "ct-month"; ml.textContent = m; col.appendChild(ml); }
+      const undated = isUndated(e.date);
+      const m = groupLabel(e.date);
+      if (m !== lastMonth) {
+        lastMonth = m;
+        const ml = document.createElement("div"); ml.className = "ct-month" + (undated ? " ct-month-undated" : ""); ml.textContent = m;
+        if (undated) { ml.title = "These notes have no date in their file name or properties"; ml.append(" · no date in file name or properties"); }
+        col.appendChild(ml);
+      }
       const el = document.createElement("section"); el.className = "ct-entry"; el.dataset.i = String(i);
       const head = document.createElement("div"); head.className = "ct-head";
       const date = document.createElement("span"); date.className = "ct-date";
-      date.textContent = e.date.source === "ctime" && !state.tag && state.mode !== "sections" ? e.title : formatDateLong(e.date.iso);
+      date.textContent = undated ? e.title : formatDateLong(e.date.iso);
       const note = document.createElement("button"); note.className = "ct-note";
-      note.textContent = e.date.source === "ctime" && !state.tag && state.mode !== "sections" ? formatDateLong(e.date.iso) : e.title;
+      note.textContent = undated ? UNDATED_LABEL : e.title;
       note.title = "Open " + e.path;
       note.addEventListener("click", (ev) => void app.workspace.openNote(e.path, ev.metaKey || ev.ctrlKey ? { split: true } : undefined));
       const sp = document.createElement("span"); sp.className = "ct-sp";
@@ -184,9 +213,9 @@ export function mountThread(host: HTMLElement, initial: ThreadState, app: Starbl
     if (opts.embedded) return;
     const byMonth = new Map<string, Map<string, number[]>>();
     entries.forEach((e, i) => {
-      const m = monthLabel(e.date.iso);
+      const m = groupLabel(e.date);
       let weeks = byMonth.get(m); if (!weeks) byMonth.set(m, (weeks = new Map()));
-      const w = weekKey(e.date.iso);
+      const w = isUndated(e.date) ? "undated" : weekKey(e.date.iso);
       const arr = weeks.get(w); if (arr) arr.push(i); else weeks.set(w, [i]);
     });
     ticks = new Array(entries.length);
@@ -197,7 +226,7 @@ export function mountThread(host: HTMLElement, initial: ThreadState, app: Starbl
       for (const idxs of weeks.values()) {
         const row = document.createElement("div"); row.className = "ct-rail-week";
         for (const i of idxs) {
-          const t = document.createElement("button"); t.className = "ct-tick"; t.title = formatDateLong(entries[i].date.iso) + " · " + entries[i].title;
+          const t = document.createElement("button"); t.className = "ct-tick"; t.title = (isUndated(entries[i].date) ? UNDATED_LABEL : formatDateLong(entries[i].date.iso)) + " · " + entries[i].title;
           t.addEventListener("click", () => goto(i));
           row.appendChild(t); ticks[i] = t;
         }
@@ -223,8 +252,10 @@ export function mountThread(host: HTMLElement, initial: ThreadState, app: Starbl
       body.textContent = ""; body.classList.remove("ct-pending");
       const note = app.index.notes.get(e.path);
       if (e.kind === "note") {
-        const text = stripFirstH1(stripFrontmatterText(content));
-        disposables.push(await app.ui.renderMarkdown(text, body, e.path));
+        const { from, to } = noteBody(e, content);
+        const text = content.split("\n").slice(from, to).join("\n");
+        if (text.trim()) disposables.push(await app.ui.renderMarkdown(text, body, e.path));
+        else { const em = document.createElement("div"); em.className = "ct-hint"; em.textContent = "(empty — click to write)"; body.appendChild(em); }
       } else if (e.kind === "section") {
         const lines = content.split("\n");
         const sec = findSection(note?.headings ?? [], state.section ?? "", lines.length);
@@ -268,6 +299,9 @@ export function mountThread(host: HTMLElement, initial: ThreadState, app: Starbl
     if (e.kind === "section") {
       const sec = findSection(app.index.notes.get(e.path)?.headings ?? [], state.section ?? "", content.split("\n").length);
       if (!sec) return; from = sec.startLine; to = sec.endLine;
+    } else if (e.kind === "note") {
+      // Edit only the body: not the frontmatter, not a leading H1 that repeats the date/title.
+      ({ from, to } = noteBody(e, content));
     }
     const host = target ?? bodies[i];
     rendered.get(i)?.disposables.forEach((d) => d.destroy?.()); rendered.delete(i);
@@ -360,6 +394,8 @@ function sequenceFor(app: StarbloomApp, path: string): IndexedNote[] {
   return sortDated(dated, "asc").map((d) => d.n);
 }
 
+interface MergeItem { path: string; title: string; date: DateInfo }
+
 async function mergeFlow(app: StarbloomApp) {
   const fmt = app.config().dailyFormat;
   const all = sortDated([...app.index.notes.values()].map((n) => ({ n, path: n.path, title: n.title, date: dateOf(n, fmt) })), "desc");
@@ -371,14 +407,19 @@ async function mergeFlow(app: StarbloomApp) {
       title: chosen.length ? `Merge: ${chosen.length} selected. Pick another, or choose Done` : "Merge: pick the first note",
       items,
       label: (x) => (x.done ? `Done (${chosen.length} selected)` : x.it!.title),
-      detail: (x) => (x.done ? "Create the merged note" : x.it!.date.iso + " · " + x.it!.path),
+      detail: (x) => (x.done ? "Preview, then create the merged note" : x.it!.date.iso + " · " + x.it!.path),
     });
     if (!pick) return;
     if (pick.done) { if (!chosen.length) continue; break; }
     chosen.push(pick.it!);
   }
-  if (chosen.length < 2) { app.ui.notify("Pick at least two notes to merge", "error"); return; }
-  chosen.sort((a, b) => a.date.ms - b.date.ms || a.path.localeCompare(b.path));
+  await mergeNotes(app, chosen);
+}
+
+/** Merge notes (any order; merged oldest first, undated last): name, preview, then write. */
+async function mergeNotes(app: StarbloomApp, items: MergeItem[]) {
+  if (items.length < 2) { app.ui.notify("Pick at least two notes to merge", "error"); return; }
+  const chosen = sortThread(items, "asc");
   const name = await app.ui.prompt({ title: "Name for the merged note", value: `${chosen[0].title} to ${chosen[chosen.length - 1].title}` });
   if (!name || !name.trim()) return;
   const clean = slugTitle(name);
@@ -386,10 +427,30 @@ async function mergeFlow(app: StarbloomApp) {
   const path = (folder ? folder.replace(/\/+$/, "") + "/" : "") + clean + ".md";
   if (app.index.files.has(path)) { app.ui.notify(`${path} already exists`, "error"); return; }
   try {
-    const parts = await Promise.all(chosen.map(async (c) => ({ title: c.title, content: (await app.api.read(c.path)).content })));
-    await app.api.create(path, buildMerged(clean, parts));
-    for (const c of chosen) await app.api.append(c.path, `\nMerged into [[${clean}]]\n`);
-    app.ui.notify(`Merged ${chosen.length} notes into ${clean}`, "success");
+    const read = await Promise.all(chosen.map(async (c) => { const r = await app.api.read(c.path); return { path: c.path, title: c.title, content: r.content, mtime: r.mtime }; }));
+    const plan = planMerge(clean, read);
+    // Preview: one row per section, and an explicit go/cancel. Picking a section row just shows the list again.
+    type Row = { go?: true; cancel?: true; sec?: (typeof plan.originals)[number] };
+    const rows: Row[] = [{ go: true }, ...plan.originals.map((sec) => ({ sec })), { cancel: true }];
+    for (;;) {
+      const r = await app.ui.pick<Row>({
+        title: `Preview: ${path}`,
+        items: rows,
+        label: (x) => (x.go ? `Create "${clean}" from ${plan.originals.length} notes` : x.cancel ? "Cancel" : "## " + x.sec!.title),
+        detail: (x) => (x.go ? `${plan.merged.split("\n").length} lines; ${plan.tasks} open task${plan.tasks === 1 ? "" : "s"} move into it, and the originals get a link instead`
+          : x.cancel ? "" : `${x.sec!.tasks} open task${x.sec!.tasks === 1 ? "" : "s"} · ${x.sec!.path}`),
+      });
+      if (!r || r.cancel) return;
+      if (r.go) break;
+    }
+    await app.api.create(path, plan.merged);
+    let kept = 0;
+    for (const o of plan.originals) {
+      const src = read.find((x) => x.path === o.path)!;
+      try { await app.api.write(o.path, o.content, src.mtime); }
+      catch (e) { kept++; app.ui.notify(`${o.path} changed while merging; its tasks were not replaced by a link: ${(e as Error).message}`, "error"); }
+    }
+    app.ui.notify(`Merged ${chosen.length} notes into ${clean}${kept ? ` (${kept} originals left as they were)` : ""}`, kept ? "info" : "success");
     await app.workspace.openNote(path);
   } catch (e) { app.ui.notify("Merge failed: " + (e as Error).message, "error"); }
 }

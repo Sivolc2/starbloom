@@ -34,3 +34,18 @@ test("dateRange and noteName", () => {
   assert.equal(dateRange([]), null);
   assert.equal(noteName("Daily/2026-11-27.md"), "2026-11-27");
 });
+
+test("mergeSmallClusters folds tiny clusters into the nearest large one", async () => {
+  const { kmeans, mergeSmallClusters } = await import("../../server/ai/kmeans.ts");
+  const { buildTfidf } = await import("../../server/ai/tfidf.ts");
+  const docs = [
+    ...Array.from({ length: 6 }, (_, i) => ["coffee", "espresso", "grind", `x${i}`]),
+    ...Array.from({ length: 6 }, (_, i) => ["garden", "tomato", "compost", `y${i}`]),
+    ["coffee", "unique"],
+  ];
+  const m = buildTfidf(docs);
+  const res = kmeans(m.vecs, 3);
+  const merged = mergeSmallClusters(m.vecs, res, 3);
+  assert.ok(new Set(merged.assign).size <= 2);
+  assert.equal(merged.assign.length, docs.length);
+});

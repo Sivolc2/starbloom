@@ -91,3 +91,5 @@
 /* source mode */
 .cm-editor.cm-source .cm-content { font-family: var(--font-mono); font-size: 14px; }
 .cm-source .cm-heading { font-weight: 600; }
+.cm-inline-embed:has(.embed-note) { display: block; }
+.cm-inline-embed > p { margin: 0; }

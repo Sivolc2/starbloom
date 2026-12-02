@@ -56,7 +56,7 @@ export class Shell {
   constructor(app: AppInternal, root: HTMLElement) {
     this.app = app;
     this.root = root;
-    const narrow = window.matchMedia("(max-width: 760px)").matches;
+    const narrow = window.matchMedia("(max-width: 900px)").matches;
     try {
       const l = localStorage.getItem("starbloom.left"), r = localStorage.getItem("starbloom.right");
       this.leftOpen = narrow ? false : l !== "0";
@@ -157,7 +157,7 @@ export class Shell {
   }
 
   // ---- sidebars ----
-  private isNarrow() { return window.matchMedia("(max-width: 760px)").matches; }
+  private isNarrow() { return window.matchMedia("(max-width: 900px)").matches; }
   private applyOpen() {
     this.root.classList.toggle("left-closed", !this.leftOpen);
     this.root.classList.toggle("right-closed", !this.rightOpen);

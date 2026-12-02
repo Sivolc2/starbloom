@@ -84,3 +84,13 @@
 .cl-blocks-empty { padding: 14px 10px; color: var(--muted); font: 12px var(--font-mono); }
 .cl-ask { max-width: 760px; margin: 0 auto; }
 @media (max-width: 640px) { .cl-bar input[type="text"] { width: 100%; } .cl-blocks-row { grid-template-columns: 1fr; } }
+
+/* AI summaries (cluster cards and thread views) */
+.ai-summary { margin: 4px 0 8px; padding: 8px 10px; border-left: 2px solid var(--accent); background: var(--bg-2); font: 13px/1.55 var(--font-ui); color: var(--ink); }
+.ai-summary[hidden] { display: none; }
+.ai-summary p { margin: 0 0 6px; }
+.ai-summary-method { font: 10.5px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.ai-summary-err { color: var(--accent); font-family: var(--font-mono); font-size: 12px; }
+.cl-card-foot { flex-wrap: wrap; }
+.cl-thread-head { flex-wrap: wrap; }
+.cl-thread-head .cl-undated, .cl-undated { color: var(--muted); font-style: italic; }

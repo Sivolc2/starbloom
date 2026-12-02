@@ -71,7 +71,7 @@ export function formatDate(d: Date, fmt: string): string {
   const map: Record<string, string> = {
     YYYY: String(d.getFullYear()), YY: pad(d.getFullYear() % 100), MMMM: months[d.getMonth()], MMM: months[d.getMonth()].slice(0, 3),
     MM: pad(d.getMonth() + 1), DD: pad(d.getDate()), dddd: days[d.getDay()], ddd: days[d.getDay()].slice(0, 3),
-    HH: pad(d.getHours()), mm: pad(d.getMinutes()), ss: pad(d.getSeconds()),
+    M: String(d.getMonth() + 1), D: String(d.getDate()), H: String(d.getHours()), HH: pad(d.getHours()), mm: pad(d.getMinutes()), ss: pad(d.getSeconds()),
   };
-  return fmt.replace(/YYYY|YY|MMMM|MMM|MM|DD|dddd|ddd|HH|mm|ss/g, (t) => map[t]);
+  return fmt.replace(/YYYY|YY|MMMM|MMM|MM|DD|dddd|ddd|HH|mm|ss|M|D|H/g, (t) => map[t]);
 }

@@ -31,7 +31,7 @@ export interface StarbloomConfig {
   attachmentFolder: string;
   /** Built-in plugin ids that are switched off. */
   disabledPlugins: string[];
-  /** Load JS plugins from .starbloom/plugins/<id>/main.js. Off by default: they run with full access. */
+  /** Load JS plugins from .starbloom/plugins/<id>/main.js. Read-only: set by the server's --allow-vault-plugins flag, never by the vault's config file. */
   allowVaultPlugins: boolean;
   /** Per-plugin settings, keyed by plugin id. */
   plugins: Record<string, Record<string, unknown>>;

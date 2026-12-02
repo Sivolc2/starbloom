@@ -56,6 +56,8 @@ export function deepMerge<T>(base: T, over: unknown): T {
 }
 
 export class Vault {
+  /** Set from the --allow-vault-plugins CLI flag. A vault's own config can never turn plugins on. */
+  allowVaultPlugins = false;
   /** Real (symlink-resolved) absolute vault root. */
   root: string;
   name: string;
@@ -110,6 +112,8 @@ export class Vault {
       const st = await fsp.stat(abs);
       if (!st.isFile()) return null;
       if (!(await this.insideRoot(abs))) return null;
+      const realTop = path.relative(this.root, await fsp.realpath(abs)).split(path.sep)[0].toLowerCase();
+      if (PROTECTED.has(realTop) || UNREADABLE.has(realTop)) return null;
       const file: FileEntry = { path: rel, kind: kindOf(rel), size: st.size, mtime: Math.floor(st.mtimeMs) };
       if (file.kind !== "note" || st.size > MAX_NOTE_BYTES) return { file: { ...file, kind: file.kind === "note" ? "other" : file.kind } };
       const src = await fsp.readFile(abs, "utf8");
@@ -125,6 +129,7 @@ export class Vault {
     let stored: unknown = {};
     try { stored = JSON.parse(await fsp.readFile(path.join(this.root, ".starbloom", "config.json"), "utf8")); } catch { /* none yet */ }
     this.config = deepMerge(structuredClone(DEFAULT_CONFIG), stored);
+    this.config.allowVaultPlugins = this.allowVaultPlugins;
     return this.config;
   }
 
@@ -133,7 +138,8 @@ export class Vault {
     return this.exclusive(async () => {
       let stored: unknown = {};
       try { stored = JSON.parse(await fsp.readFile(path.join(this.root, ".starbloom", "config.json"), "utf8")); } catch { /* none yet */ }
-      const next = deepMerge(isPlainObject(stored) ? stored : {}, partial);
+      const next = deepMerge(isPlainObject(stored) ? stored : {}, partial) as Record<string, unknown>;
+      delete next.allowVaultPlugins; // runtime-only, from the CLI flag
       await fsp.mkdir(path.join(this.root, ".starbloom"), { recursive: true });
       await this.atomicWrite(path.join(this.root, ".starbloom", "config.json"), JSON.stringify(next, null, 2) + "\n");
       await this.loadConfig();
@@ -212,13 +218,13 @@ export class Vault {
     }
   }
 
-  /** Resolve symlinks on the deepest existing part of `abs` and make sure it is still inside the vault. */
-  async checkInside(abs: string): Promise<void> {
+  /** Resolve symlinks on the deepest existing part of `abs`, make sure it is still inside the vault, and return the real location. */
+  async checkInside(abs: string): Promise<string> {
     let probe = abs;
     for (;;) {
       try {
         const real = await fsp.realpath(probe);
-        if (real === this.root || real.startsWith(this.root + path.sep)) return;
+        if (real === this.root || real.startsWith(this.root + path.sep)) return path.join(real, path.relative(probe, abs));
         throw new HttpError(403, "path escapes the vault");
       } catch (e) {
         if (e instanceof HttpError) throw e;
@@ -239,7 +245,11 @@ export class Vault {
   /** safePath + symlink check in one call. */
   async resolveSafe(input: unknown, opts: { write?: boolean; allowEmpty?: boolean } = {}): Promise<{ rel: string; abs: string }> {
     const p = this.safePath(input, opts);
-    await this.checkInside(p.abs);
+    const real = await this.checkInside(p.abs);
+    // A symlink (or case variant) must not reach a protected folder that safePath only sees by name.
+    const top = path.relative(this.root, real).split(path.sep)[0].toLowerCase();
+    if (UNREADABLE.has(top)) throw new HttpError(403, "forbidden");
+    if (opts.write && PROTECTED.has(top)) throw new HttpError(403, "writing to " + top + " is not allowed");
     return p;
   }
 
@@ -345,6 +355,23 @@ export class Vault {
     await walk(rel);
     for (const p of [...this.index.files.keys()]) if (p.startsWith(rel + "/") && !seen.has(p)) await this.syncPath(p);
     if (!before) { this.addParents(rel); this.emit({ type: "reload" }); }
+  }
+
+  /** Walk the whole vault and bring index and cache up to date with disk (what the watcher would eventually do). */
+  async rescan(force = false) {
+    const seen = new Set<string>();
+    const walk = async (dirRel: string) => {
+      let entries: fs.Dirent[];
+      try { entries = await fsp.readdir(path.join(this.root, dirRel), { withFileTypes: true }); } catch { return; }
+      for (const e of entries) {
+        if (isHidden(e.name)) continue;
+        const childRel = dirRel ? dirRel + "/" + e.name : e.name;
+        if (e.isDirectory()) { if (dirRel) this.folders.add(dirRel); await walk(childRel); }
+        else { seen.add(childRel); await this.syncPath(childRel, force && kindOf(childRel) === "note"); }
+      }
+    };
+    await walk("");
+    for (const p of [...this.index.files.keys()]) if (!seen.has(p)) await this.syncPath(p);
   }
 
   async mkdir(rel: string) {

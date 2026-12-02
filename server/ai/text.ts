@@ -4,7 +4,7 @@ const STOP = new Set((
   "down during each few for from further had has have having he her here hers herself him himself his how i if in into is it its itself just me " +
   "more most my myself no nor not now of off on once only or other our ours ourselves out over own same she should so some such than that the " +
   "their theirs them themselves then there these they this those through to too under until up us very was we were what when where which while " +
-  "who whom why will with would you your yours yourself yourselves im ive id dont didnt isnt wasnt got get gets getting today day one two"
+  "who whom why will with would you your yours yourself yourselves im ive id dont didnt isnt wasnt got get gets getting today day one two felt feel feeling feels lot really bit much many still even also went made make need want like"
 ).split(/\s+/));
 
 export function stem(w: string): string {

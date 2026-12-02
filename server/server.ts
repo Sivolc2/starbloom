@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ChangeEvent } from "../core/types.ts";
 import { parseSearch, searchVault } from "../core/search.ts";
-import { planRename, expandMoves } from "../core/rename.ts";
+import { planRename, expandMoves, type Edit } from "../core/rename.ts";
 import { setFrontmatter } from "../core/frontmatter-edit.ts";
 import { HttpError, Vault, isPlainObject } from "./vault.ts";
 import { findMentions } from "./mentions.ts";
@@ -21,6 +21,8 @@ export interface ServerOptions {
   host: string;
   /** Built client folder. Defaults to ../dist next to this file. */
   distDir?: string;
+  /** Let the client load JS plugins from <vault>/.starbloom/plugins. Off unless the user passes --allow-vault-plugins. */
+  allowVaultPlugins?: boolean;
 }
 
 export interface RunningServer {
@@ -111,6 +113,7 @@ const str = (v: unknown, name: string): string => {
 
 export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const vault = new Vault(opts.root);
+  vault.allowVaultPlugins = opts.allowVaultPlugins === true;
   await vault.init();
   vault.watch();
 
@@ -216,7 +219,19 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             if (stTo && !sameFile) throw new HttpError(409, "target already exists");
 
             const moves = expandMoves(vault.index, from.rel, to.rel);
-            const edits = updateLinks ? planRename(vault.index, moves, (p) => vault.content(p)) : [];
+            // The watcher may not have seen a recent edit yet: plan from what is on disk now, never from a stale cache.
+            let edits: Edit[] = [];
+            for (let attempt = 0; updateLinks; attempt++) {
+              await vault.rescan(attempt > 0);
+              edits = planRename(vault.index, moves, (p) => vault.content(p));
+              let fresh = true;
+              for (const e of edits) {
+                const disk = await fsp.readFile(path.join(vault.root, e.path), "utf8").catch(() => null);
+                if (disk !== vault.content(e.path)) { fresh = false; break; }
+              }
+              if (fresh) break;
+              if (attempt >= 2) throw new HttpError(409, "notes changed on disk during the rename; try again");
+            }
             for (const e of edits) await vault.atomicWrite(path.join(vault.root, e.path), e.content);
             await fsp.mkdir(path.dirname(to.abs), { recursive: true });
             await vault.checkInside(path.dirname(to.abs));
@@ -240,6 +255,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             try { st = await fsp.lstat(abs); } catch { throw new HttpError(404, "not found"); }
             const trash = path.join(vault.root, ".trash");
             await fsp.mkdir(trash, { recursive: true });
+            const realTrash = await fsp.realpath(trash).catch(() => "");
+            if (!realTrash.startsWith(vault.root + path.sep)) throw new HttpError(500, ".trash leaves the vault (it is a symlink to somewhere else); refusing to delete");
             const base = path.posix.basename(rel);
             const ext = st.isFile() && base.includes(".") ? base.slice(base.lastIndexOf(".")) : "";
             const stem = base.slice(0, base.length - ext.length);
@@ -321,8 +338,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             if (!lineMatches(lines[line], text)) throw new HttpError(409, "that line has changed", { current: lines[line]?.replace(/\r$/, "") ?? null });
             const moving = typeof body.replaceWith === "string" ? body.replaceWith : lines[line].replace(/\r$/, "");
             const stripped = removeLine(src, line);
-            if (from.rel === to.rel) {
-              await vault.writeText(to.rel, insertLine(stripped, moving, heading));
+            // Same file under another spelling (case, symlink, ./): one write, never two competing ones.
+            const stA = await fsp.stat(from.abs), stB = await vault.stat(to.abs);
+            if (from.rel === to.rel || (stB && stA.ino === stB.ino && stA.dev === stB.dev)) {
+              await vault.writeText(from.rel, insertLine(stripped, moving, heading));
               return;
             }
             let dest = "";

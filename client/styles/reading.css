@@ -59,3 +59,7 @@
 .hljs-comment, .hljs-quote, .hljs-meta { color: var(--muted); font-style: italic; }
 .hljs-title, .hljs-section, .hljs-name, .hljs-type { color: var(--ink); font-weight: 600; }
 .hljs-emphasis { font-style: italic; } .hljs-strong { font-weight: 700; }
+.reading .embed-body > :first-child { margin-top: 0.3em; }
+.reading .embed-body > :last-child { margin-bottom: 0.3em; }
+.reading .field-chip { font-family: var(--font-mono); font-size: 0.8em; background: var(--bg-2); border: 1px solid var(--rule); border-radius: 3px; padding: 0.05em 0.45em; }
+.reading .field-key { color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; font-size: 0.85em; margin-right: 0.5em; }

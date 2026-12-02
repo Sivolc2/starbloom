@@ -77,3 +77,74 @@ test("merge builds sections with demoted headings", () => {
   assert.ok(out.includes("# not heading"));
   assert.ok(!out.includes("## not heading"));
 });
+
+// ---- undated group, body range, merge ----
+
+test("sortThread: dated by date, undated in their own group at the end whatever the order", () => {
+  const mk = (path: string, iso: string, source: t.DateInfo["source"], title = path) => ({ path, title, date: { iso, ms: t.isoToMs(iso), source } });
+  const items = [
+    mk("Daily/2026-01-03.md", "2026-01-03", "filename"), mk("zeta.md", "2026-12-01", "ctime", "Zeta"),
+    mk("Daily/2026-01-01.md", "2026-01-01", "filename"), mk("alpha.md", "2026-12-02", "ctime", "Alpha"), mk("fm.md", "2026-01-02", "frontmatter"),
+  ];
+  assert.deepEqual(t.sortThread(items, "asc").map((i) => i.path), ["Daily/2026-01-01.md", "fm.md", "Daily/2026-01-03.md", "alpha.md", "zeta.md"]);
+  assert.deepEqual(t.sortThread(items, "desc").map((i) => i.path), ["Daily/2026-01-03.md", "fm.md", "Daily/2026-01-01.md", "alpha.md", "zeta.md"]);
+  assert.ok(t.isUndated(items[1].date) && !t.isUndated(items[0].date));
+});
+
+test("bodyRange: skips frontmatter and a leading H1 that repeats the date/title; keeps other H1s; trims trailing blanks", () => {
+  const names = t.titleNames("Daily/2026-11-28.md", "2026-11-28", "2026-11-28");
+  const src = "---\ndate: 2026-11-28\nmood: low\n---\n# Saturday 28 November 2026\n\n## Morning\nShipped.\n\n## Day\nKanji.\n\n\n";
+  const r = t.bodyRange(src, names);
+  assert.equal(src.split("\n").slice(r.from, r.to).join("\n"), "## Morning\nShipped.\n\n## Day\nKanji.");
+  const other = "# Morning pages\n\ntext\n";
+  const o = t.bodyRange(other, names);
+  assert.deepEqual(o, { from: 0, to: 3 }, "an H1 that says something else is content");
+  assert.deepEqual(t.bodyRange("---\ndate: 2026-01-01\n---\n# 2026-11-28\n", names), { from: 5, to: 5 }, "empty body: an insertion point after the heading");
+  assert.deepEqual(t.bodyRange("plain\nlines", names), { from: 0, to: 2 });
+});
+
+test("bodyRange on every demo daily note starts at the first section", () => {
+  for (const f of files) {
+    const src = readFileSync(new URL(f, dir), "utf8");
+    const path = "Daily/" + f;
+    const iso = t.dateFromFilename(path)!;
+    const { from, to } = t.bodyRange(src, t.titleNames(path, iso, iso));
+    const lines = src.split("\n");
+    assert.match(lines[from], /^## /, f);
+    assert.ok(to > from && lines[to - 1].trim() !== "");
+  }
+});
+
+test("isDateHeading", () => {
+  for (const h of ["Monday 02 November 2026", "2026-11-28", "Nov 2, 2026", "Sat 28th of November 2026"]) assert.ok(t.isDateHeading(h), h);
+  for (const h of ["Trip to Paris 2026", "Morning pages", "Weekly review"]) assert.ok(!t.isDateHeading(h), h);
+});
+
+test("propsLine: compact frontmatter line", () => {
+  assert.equal(t.propsLine("---\ndate: 2026-11-28\nmood: good\ntags: [a, b]\n---\nx"), "date:: 2026-11-28 · mood:: good · tags:: a, b");
+  assert.equal(t.propsLine("no frontmatter"), "");
+});
+
+test("replaceOpenTasks: one link replaces the open tasks; done tasks and fenced code stay", () => {
+  const src = "# A\n\n- [ ] one\n- [x] done\n  - [ ] sub\n```\n- [ ] in code\n```\ntext\n";
+  const r = t.replaceOpenTasks(src, "[[M#A]]");
+  assert.equal(r.count, 3 - 1);
+  assert.equal(r.content, "# A\n\n- 2 open tasks moved to [[M#A]]\n- [x] done\n```\n- [ ] in code\n```\ntext\n");
+  assert.deepEqual(t.replaceOpenTasks("nothing", "[[M]]"), { content: "nothing", count: 0 });
+});
+
+test("planMerge: section headings, properties line, nested headings, tasks only in the merged note", () => {
+  const a = { path: "Daily/2026-11-27.md", title: "2026-11-27", content: "---\ndate: 2026-11-27\nmood: good\n---\n# 2026-11-27\n\n## Morning\nRan.\n\n- [ ] buy beans @errands\n- [x] emailed\n" };
+  const b = { path: "Daily/2026-11-28.md", title: "2026-11-28", content: "# Notes of the day\n\nsome text\n\n- [ ] call Sam\n" };
+  const plan = t.planMerge("Week 48", [a, b]);
+  assert.match(plan.merged, /^# Week 48\n\n## 2026-11-27\n\ndate:: 2026-11-27 · mood:: good\n\n### Morning\nRan\./);
+  assert.match(plan.merged, /## 2026-11-28\n\n### Notes of the day/, "an H1 that is real content is pushed below the section heading");
+  assert.ok(plan.merged.includes("- [ ] buy beans @errands") && plan.merged.includes("- [ ] call Sam"));
+  assert.doesNotMatch(plan.merged, /^# 2026-11-27/m);
+  assert.equal(plan.tasks, 2);
+  const [oa, ob] = plan.originals;
+  assert.ok(!oa.content.includes("- [ ]") && oa.content.includes("- Open task moved to [[Week 48#2026-11-27]]") && oa.content.includes("- [x] emailed"));
+  assert.ok(!ob.content.includes("- [ ]") && ob.content.includes("[[Week 48#2026-11-28]]"));
+  assert.ok(oa.content.endsWith("\nMerged into [[Week 48]]\n"));
+  assert.equal(oa.tasks, 1);
+});

@@ -111,6 +111,9 @@ export async function startMock(): Promise<Mock> {
         const sys: string = body.messages[0].content;
         const user: string = body.messages[1].content;
         if (mode.chat === "garbage") return json(200, { choices: [{ message: { content: "sorry, I cannot do that" } }] });
+        if (sys.includes("summarise")) {
+          return json(200, { choices: [{ message: { content: `Summary of ${user.split("\n\n").length} excerpts.` } }] });
+        }
         if (sys.includes("name themes")) {
           return json(200, { choices: [{ message: { content: '"Morning Focus Theme."' } }] });
         }

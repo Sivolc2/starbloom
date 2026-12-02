@@ -107,7 +107,7 @@ export class InlineEmbed extends WidgetType {
   eq(o: InlineEmbed) { return o.src === this.src; }
   toDOM(view: EditorView) {
     const s = document.createElement("span") as WithDispose;
-    s.className = "cm-inline-embed";
+    s.className = "cm-inline-embed reading";
     const ctx = view.state.facet(starbloomCtx);
     void renderInto(s, this.src, { app: ctx.app, path: ctx.path }).then((d) => { s.__dispose = d; view.requestMeasure(); });
     return s;

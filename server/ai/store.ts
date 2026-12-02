@@ -26,13 +26,14 @@ export const labelKey = (path: string, blockId: string) => `${path}#${blockId}`;
 export class LabelStore {
   private file: string;
   private data: Record<string, LabelEntry> = {};
-  private loaded = false;
+  private loading: Promise<void> | null = null;
   private chain: Promise<void> = Promise.resolve();
   constructor(root: string) { this.file = join(root, ".starbloom", "labels.json"); }
 
-  async load(): Promise<void> {
-    if (this.loaded) return;
-    this.loaded = true;
+  /** Concurrent callers share one load, so none of them mutates the data before it has been read. */
+  load(): Promise<void> { return (this.loading ??= this.read()); }
+
+  private async read(): Promise<void> {
     const raw = await readJson(this.file);
     if (raw && typeof raw === "object") {
       for (const [k, v] of Object.entries(raw as Record<string, any>)) {

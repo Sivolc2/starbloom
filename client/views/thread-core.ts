@@ -1,4 +1,5 @@
-// Pure helpers for threads: dates, sections, paragraphs, sequence neighbours. No DOM.
+// Pure helpers for threads: dates, sections, paragraphs, sequence neighbours, merging. No DOM.
+import { readFrontmatter } from "../../core/parse.ts";
 
 export interface DateInfo { iso: string; ms: number; source: "filename" | "frontmatter" | "ctime" }
 
@@ -90,6 +91,21 @@ export function sortDated<T extends Dated>(items: T[], order: "asc" | "desc"): T
   const s = [...items].sort((a, b) => a.date.ms - b.date.ms || a.path.localeCompare(b.path));
   return order === "desc" ? s.reverse() : s;
 }
+
+/** No filename date and no frontmatter date: the date is only the file's creation time, which says nothing about the entry. */
+export const isUndated = (d: DateInfo) => d.source === "ctime";
+
+/**
+ * Order for reading as a thread: dated entries by date (asc or desc), then every undated entry in a separate group at the
+ * end (by title, whatever the order), so a note without a date never lands among the days.
+ */
+export function sortThread<T extends Dated>(items: T[], order: "asc" | "desc"): T[] {
+  const dated = sortDated(items.filter((i) => !isUndated(i.date)), order);
+  const undated = items.filter((i) => isUndated(i.date)).sort((a, b) => a.title.localeCompare(b.title) || a.path.localeCompare(b.path));
+  return [...dated, ...undated];
+}
+
+export const UNDATED_LABEL = "Undated";
 
 // ---- sections ----
 
@@ -214,6 +230,119 @@ export function demoteHeadings(body: string, by: number): string {
     const m = /^(#{1,6})([ \t].*)$/.exec(l);
     return m ? "#".repeat(Math.min(6, m[1].length + by)) + m[2] : l;
   }).join("\n");
+}
+
+/** `date:: 2026-11-28 · mood:: good` from a note's frontmatter ("" when it has none). */
+export function propsLine(content: string): string {
+  const fm = readFrontmatter(content);
+  const show = (v: unknown): string => {
+    if (v instanceof Date) return isNaN(+v) ? "" : v.toISOString().slice(0, 10);
+    if (Array.isArray(v)) return v.map(show).filter(Boolean).join(", ");
+    if (v && typeof v === "object") return JSON.stringify(v);
+    return String(v ?? "").replace(/\s+/g, " ").trim();
+  };
+  return Object.entries(fm).map(([k, v]) => [k, show(v)]).filter(([, v]) => v !== "").map(([k, v]) => `${k}:: ${v}`).join(" · ");
+}
+
+/** A heading that is only a date ("Monday 02 November 2026", "2026-11-28", "Nov 2, 2026"): weekday/month words, digits and punctuation, nothing else. */
+export function isDateHeading(text: string): boolean {
+  const words = text.toLowerCase().replace(/\d+(st|nd|rd|th)?/g, " ").match(/\p{L}+/gu) ?? [];
+  const known = new Set([...DAYS, ...MONTHS].flatMap((n) => [n.toLowerCase(), n.slice(0, 3).toLowerCase()]).concat(["of", "the", "sept"]));
+  return /\d/.test(text) && words.every((w) => known.has(w));
+}
+
+/** Line range [from, to) of a note's editable body: below the frontmatter and below a leading H1 that just repeats the title or date; trailing blank lines excluded. */
+export function bodyRange(content: string, names: string[]): { from: number; to: number } {
+  const lines = content.split("\n");
+  const fm = /^---\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(content);
+  let from = 0;
+  if (fm) for (let p = 0; p < fm[0].length; p++) if (content.charCodeAt(p) === 10) from++;
+  const blank = (l: string | undefined) => l !== undefined && l.trim() === "";
+  while (from < lines.length && blank(lines[from])) from++;
+  const h1 = /^#[ \t]+(.*?)[ \t]*#*[ \t]*\r?$/.exec(lines[from] ?? "");
+  if (h1 && (names.map(norm).filter(Boolean).includes(norm(h1[1])) || isDateHeading(h1[1]))) {
+    from++;
+    while (from < lines.length && blank(lines[from])) from++;
+  }
+  let to = lines.length;
+  while (to > from && blank(lines[to - 1])) to--;
+  return { from, to: Math.max(from, to) };
+}
+
+/** Names a note's own H1 may repeat: title, ISO date, long date, file name. */
+export function titleNames(path: string, title: string, iso: string): string[] {
+  return [title, (path.split("/").pop() ?? path).replace(/\.md$/i, ""), ...(iso ? [iso, formatDateLong(iso)] : [])];
+}
+
+const TASK_OPEN = /^[ \t]*(?:[-*+]|\d+[.)])[ \t]+\[ \][ \t]/;
+
+/** Open task lines (`- [ ] ...`) outside frontmatter and code fences: 0-based line numbers. */
+export function openTaskLines(content: string): number[] {
+  const lines = content.split("\n");
+  let i = 0;
+  if (lines[0]?.trim() === "---") { const close = lines.findIndex((l, k) => k > 0 && (l.trim() === "---" || l.trim() === "...")); if (close > 0) i = close + 1; }
+  const out: number[] = [];
+  let fence = false;
+  for (; i < lines.length; i++) {
+    if (/^\s*(```|~~~)/.test(lines[i])) { fence = !fence; continue; }
+    if (!fence && TASK_OPEN.test(lines[i])) out.push(i);
+  }
+  return out;
+}
+
+/** Replace a note's open tasks by one line linking to where they went (first task's place), removing the rest. */
+export function replaceOpenTasks(content: string, link: string): { content: string; count: number } {
+  const at = openTaskLines(content);
+  if (!at.length) return { content, count: 0 };
+  const lines = content.split("\n");
+  const indent = /^[ \t]*/.exec(lines[at[0]])![0];
+  lines[at[0]] = `${indent}- ${at.length === 1 ? "Open task" : at.length + " open tasks"} moved to ${link}`;
+  for (const l of at.slice(1).reverse()) lines.splice(l, 1);
+  return { content: lines.join("\n"), count: at.length };
+}
+
+const minHeading = (body: string): number => {
+  let fence = false, min = 7;
+  for (const l of body.split("\n")) {
+    if (/^\s*(```|~~~)/.test(l)) fence = !fence;
+    const m = !fence && /^(#{1,6})[ \t]/.exec(l);
+    if (m) min = Math.min(min, m[1].length);
+  }
+  return min;
+};
+
+export interface MergePart { path: string; title: string; content: string }
+export interface MergePlan {
+  merged: string;
+  /** New content of each original: open tasks replaced by a link to the merged note, plus a "Merged into" line. */
+  originals: { path: string; title: string; content: string; tasks: number }[];
+  tasks: number;
+}
+
+/**
+ * Plan merging notes (oldest first) into one. Each note becomes a `##` section: its frontmatter as a compact
+ * `key:: value · key:: value` line, then its body with headings demoted so they nest under the section heading.
+ * Open tasks live only in the merged note; the originals get a link instead.
+ */
+export function planMerge(name: string, parts: MergePart[]): MergePlan {
+  const sections = parts.map((p) => {
+    const iso = dateFromFilename(p.path) ?? dateFromFrontmatter(readFrontmatter(p.content)) ?? "";
+    const { from, to } = bodyRange(p.content, titleNames(p.path, p.title, iso));
+    const body = p.content.split("\n").slice(from, to).join("\n");
+    const props = propsLine(p.content);
+    const shift = minHeading(body) === 1 ? 2 : 1;
+    return `## ${p.title}\n\n${props ? props + "\n\n" : ""}${demoteHeadings(body, shift)}\n`;
+  });
+  const merged = `# ${name}\n\n${sections.join("\n")}`;
+  let tasks = 0;
+  const originals = parts.map((p) => {
+    const link = `[[${name}#${p.title.replace(/[\[\]#^|]/g, " ").replace(/\s+/g, " ").trim()}]]`;
+    const r = replaceOpenTasks(p.content, link);
+    tasks += r.count;
+    const content = r.content.replace(/\s*$/, "\n") + `\nMerged into [[${name}]]\n`;
+    return { path: p.path, title: p.title, content, tasks: r.count };
+  });
+  return { merged, originals, tasks };
 }
 
 export function buildMerged(name: string, parts: { title: string; content: string }[]): string {

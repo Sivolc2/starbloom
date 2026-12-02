@@ -59,7 +59,8 @@ Writes to `.obsidian/`, `.git/`, `.trash/` are rejected (403). Binds 127.0.0.1 b
 | GET | /api/events | | SSE stream of `ChangeEvent` (`data:` JSON lines) |
 | GET | /api/ai/status | | `{embeddings, chat, segments, ready}` |
 | GET | /api/ai/segments?q= | | `{segments: Segment[]}` |
-| POST | /api/ai/cluster | `{query?, k?, name?}` | `{clusters: Cluster[], method}` |
+| POST | /api/ai/cluster | `{query?, k?, name?, granularity?: "passages"\|"notes", headings?: boolean}` | `{clusters: Cluster[], method}`; notes mode: one segment per note (id `note:<path>`); `headings` (default: on when the scope is mostly the daily folder) adds the heading trail as a weak TF-IDF feature |
+| POST | /api/ai/summarize | `{query?}` or `{blockIds?: ["path#id"]}` | `{summary, method}`; sends at most ~6k characters of excerpts (even sample over time) to `ai.chat` with a 45 s timeout; 400 if chat is not configured, 404 if nothing matches, 502 if the model fails |
 | GET | /api/ai/related?path=&limit= | | `{hits: RelatedHit[]}` |
 | GET | /api/ai/retrieve?q=&limit= | | `{hits: RelatedHit[], method}` |
 
@@ -86,7 +87,7 @@ quote, callout, code, table, heading). A block's user labels are its inline `#ta
 (`[kind:: decision]`, Dataview-compatible). Classifier suggestions are stored in the sidecar
 `.starbloom/labels.json` keyed by block id and shown as faint chips until accepted; accepting writes
 `[field:: value]` into the text, dismissing records the dismissal so it is not suggested again.
-Classifiers: `local` (nearest-centroid TF-IDF trained on the labels you already wrote, fully offline)
+Label accept/remove re-reads the note from disk (inside the per-note lock, realpath-checked against the vault root) so an edit the watcher has not indexed yet is never overwritten. Classifiers: `local` (nearest-centroid TF-IDF trained on the labels you already wrote, fully offline)
 or the configured OpenAI-compatible chat model (OpenRouter/Jev, Ollama, ...). Nothing leaves the
 machine unless `ai.chat` / `ai.embeddings` are configured.
 

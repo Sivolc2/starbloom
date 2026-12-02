@@ -57,6 +57,13 @@ before(async () => {
   fs.writeFileSync(path.join(outside, "secret.txt"), "TOP SECRET");
   fs.symlinkSync(outside, path.join(dir, "escape"));
   fs.symlinkSync(path.join(outside, "secret.txt"), path.join(dir, "leak.md"));
+  fs.mkdirSync(path.join(dir, ".git"), { recursive: true });
+  fs.mkdirSync(path.join(dir, ".obsidian"), { recursive: true });
+  fs.writeFileSync(path.join(dir, ".git", "config"), "[core]\n");
+  fs.writeFileSync(path.join(dir, ".obsidian", "app.json"), "{}");
+  fs.symlinkSync(".git", path.join(dir, "gitalias"));
+  fs.symlinkSync(".obsidian", path.join(dir, "obsalias"));
+  fs.symlinkSync(path.join(dir, ".git", "config"), path.join(dir, "gitconf.md"));
   child = spawn(process.execPath, ["server/cli.ts", dir, "--port", String(PORT)], { cwd: ROOT, stdio: ["ignore", "pipe", "inherit"] });
   await new Promise<void>((resolve, reject) => {
     child.stdout!.on("data", (d) => { if (String(d).includes("http://")) resolve(); });
@@ -377,4 +384,101 @@ test("SSE: external writes arrive as upserts, own writes broadcast once, deletes
   } finally {
     sse.destroy();
   }
+});
+
+test("path safety: a symlink inside the vault cannot reach .git or .obsidian", async () => {
+  assert.equal((await get("/api/file?path=" + q("gitalias/config"))).status, 403);
+  assert.equal((await get("/api/file?path=gitconf.md")).status, 403);
+  assert.equal((await get("/api/raw/gitalias/config")).status, 403);
+  assert.equal((await request("PUT", "/api/file?path=" + q("gitalias/config"), { raw: "pwn" })).status, 403);
+  assert.equal((await request("PUT", "/api/file?path=" + q("gitalias/hooks/x"), { raw: "pwn" })).status, 403);
+  assert.equal((await request("PUT", "/api/file?path=" + q("obsalias/app.json"), { raw: "pwn" })).status, 403);
+  assert.equal((await request("PUT", "/api/file?path=gitconf.md", { raw: "pwn" })).status, 403);
+  assert.equal((await post("/api/create", { path: "obsalias/new.json", content: "x" })).status, 403);
+  assert.equal((await post("/api/append", { path: "gitalias/config", text: "x" })).status, 403);
+  assert.equal((await post("/api/delete", { path: "obsalias/app.json" })).status, 403);
+  assert.equal((await post("/api/rename", { from: "Welcome.md", to: "gitalias/Welcome.md", updateLinks: false })).status, 403);
+  assert.equal(read(".git/config"), "[core]\n");
+  assert.equal(read(".obsidian/app.json"), "{}");
+  assert.ok(!fs.existsSync(path.join(dir, ".git", "hooks")));
+  // Reading through an alias to .obsidian stays allowed (only writes are protected there).
+  assert.equal((await get("/api/file?path=" + q("obsalias/app.json"))).status, 200);
+});
+
+test("delete: refuses when .trash is a symlink that leaves the vault", async () => {
+  const vdir = fs.mkdtempSync(path.join(os.tmpdir(), "starbloom-trashvault-"));
+  const away = fs.mkdtempSync(path.join(os.tmpdir(), "starbloom-away-"));
+  fs.writeFileSync(path.join(vdir, "Keep.md"), "# keep");
+  fs.symlinkSync(away, path.join(vdir, ".trash"));
+  const port = 4514;
+  const c = spawn(process.execPath, ["server/cli.ts", vdir, "--port", String(port)], { cwd: ROOT, stdio: ["ignore", "pipe", "inherit"] });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      c.stdout!.on("data", (d) => { if (String(d).includes("http://")) resolve(); });
+      setTimeout(() => reject(new Error("server did not start")), 8000);
+    });
+    const r = await new Promise<{ status: number; body: string }>((resolve, reject) => {
+      const body = JSON.stringify({ path: "Keep.md" });
+      const req = http.request({ host: "127.0.0.1", port, method: "POST", path: "/api/delete", headers: { "content-type": "application/json" } }, (res) => {
+        const ch: Buffer[] = [];
+        res.on("data", (x) => ch.push(x));
+        res.on("end", () => resolve({ status: res.statusCode!, body: Buffer.concat(ch).toString() }));
+      });
+      req.on("error", reject);
+      req.end(body);
+    });
+    assert.equal(r.status, 500);
+    assert.match(r.body, /\.trash/);
+    assert.ok(fs.existsSync(path.join(vdir, "Keep.md")), "note must stay in the vault");
+    assert.deepEqual(fs.readdirSync(away), []);
+  } finally {
+    c.kill();
+    fs.rmSync(vdir, { recursive: true, force: true });
+    fs.rmSync(away, { recursive: true, force: true });
+  }
+});
+
+test("rename: plans from disk, not from a cache the watcher has not refreshed", async () => {
+  fs.mkdirSync(path.join(dir, "RS"), { recursive: true });
+  assert.equal((await post("/api/create", { path: "RS/Target.md", content: "# t" })).status, 200);
+  assert.equal((await post("/api/create", { path: "RS/Linker.md", content: "[[Target]] v1" })).status, 200);
+  fs.writeFileSync(path.join(dir, "RS/Linker.md"), "[[Target]] v2 with a newer line\nnewer line\n");
+  const r = await post("/api/rename", { from: "RS/Target.md", to: "RS/Renamed.md", updateLinks: true });
+  assert.equal(r.status, 200);
+  assert.equal(read("RS/Linker.md"), "[[Renamed]] v2 with a newer line\nnewer line\n");
+  // A link added on disk and not yet indexed is rewritten too.
+  fs.writeFileSync(path.join(dir, "RS/Late.md"), "see [[Renamed]]");
+  const r2 = await post("/api/rename", { from: "RS/Renamed.md", to: "RS/Final.md", updateLinks: true });
+  assert.equal(r2.status, 200);
+  assert.equal(read("RS/Late.md"), "see [[Final]]");
+});
+
+test("move-line: the same file under two names is edited once, not lost", async () => {
+  fs.writeFileSync(path.join(dir, "GTD", "Same.md"), "- keep\n- move me\n");
+  fs.symlinkSync("Same.md", path.join(dir, "GTD", "SameAlias.md"));
+  await waitFor(async () => true);
+  const r = await post("/api/move-line", { from: "GTD/Same.md", line: 1, text: "- move me", to: "GTD/SameAlias.md" });
+  assert.equal(r.status, 200);
+  const lines = read("GTD/Same.md").trim().split("\n").sort();
+  assert.deepEqual(lines, ["- keep", "- move me"]);
+  const r2 = await post("/api/move-line", { from: "GTD/Same.md", line: 0, text: "- keep", to: "GTD/Same.md", heading: "Done" });
+  assert.equal(r2.status, 200);
+  assert.equal(read("GTD/Same.md").split("\n").filter((l) => l.includes("keep")).length, 1);
+});
+
+test("vault plugins: a vault's own config can never enable them", async () => {
+  const c = await post("/api/config", { allowVaultPlugins: true });
+  assert.equal(c.status, 200);
+  assert.equal(c.json.allowVaultPlugins, false);
+  assert.equal(JSON.parse(read(".starbloom/config.json")).allowVaultPlugins, undefined);
+  fs.writeFileSync(path.join(dir, ".starbloom", "config.json"), JSON.stringify({ allowVaultPlugins: true }));
+  await sleep(400);
+  assert.equal((await get("/api/vault")).json.config.allowVaultPlugins, false);
+});
+
+test("indexer: symlink aliases of protected folders are not indexed or searchable", async () => {
+  const snap = (await get("/api/vault")).json;
+  assert.ok(!snap.notes.some((n: { path: string }) => n.path === "gitconf.md"));
+  const s = await get("/api/search?q=core");
+  assert.ok(!s.json.results.some((r: { path: string }) => r.path === "gitconf.md"));
 });

@@ -251,7 +251,7 @@ export class Workspace implements WorkspaceApi {
     const { pane } = found;
     if (tab.note) {
       await tab.note.flush().catch(() => undefined);
-      if (tab.note.state === "conflict" && !(await confirmModal({ title: "Discard changes?", message: `${tab.title} has unsaved changes that conflict with the file on disk.`, confirmLabel: "Discard", danger: true }))) return;
+      if ((tab.note.dirty || tab.note.state === "conflict" || tab.note.state === "error") && !(await confirmModal({ title: "Discard changes?", message: `${tab.title} has unsaved changes that could not be saved (conflict with the file on disk, or a failed save).`, confirmLabel: "Discard", danger: true }))) return;
       tab.note.destroy();
     }
     try { tab.handle?.destroy?.(); } catch { /* ignore */ }
@@ -291,9 +291,13 @@ export class Workspace implements WorkspaceApi {
     if (opts.split) pane = this.otherPane();
     const cur = pane.active;
     let tab: Tab;
-    if (!opts.newTab && !opts.split && cur && cur.kind === "note") {
+    if (!opts.newTab && !opts.split && cur && cur.kind === "note") await cur.note?.flush().catch(() => undefined);
+    if (!opts.newTab && !opts.split && cur && cur.kind === "note" && cur.note && (cur.note.dirty || cur.note.state === "conflict" || cur.note.state === "error")) {
+      // Unsaved text that could not be written (conflict, failed save): keep that tab, open the link beside it.
+      this.app.ui.notify(`${cur.title || cur.path} has unsaved changes that could not be saved, so it stays open in its tab.`, "error");
+      tab = this.makeTab(pane, { kind: "note", path, state: {} });
+    } else if (!opts.newTab && !opts.split && cur && cur.kind === "note") {
       // Replace the current note in place (like following a link in a browser).
-      await cur.note?.flush().catch(() => undefined);
       cur.note?.destroy();
       cur.path = path; cur.el.hidden = false;
       tab = cur;
@@ -461,7 +465,8 @@ export class Workspace implements WorkspaceApi {
   async restoreFromHash(): Promise<boolean> {
     const m = /^#\/note\/(.+)$/.exec(location.hash);
     if (m) {
-      const path = m[1].split("/").map((s) => { try { return decodeURIComponent(s); } catch { return s; } }).join("/");
+      let path = m[1].split("/").map((s) => { try { return decodeURIComponent(s); } catch { return s; } }).join("/");
+      if (!this.app.index.files.has(path)) path = this.app.index.resolve(path, "") ?? path; // other case, or without .md
       if (path === this.activePath()) return true;
       if (!this.app.index.files.has(path)) return false;
       await this.openNote(path);

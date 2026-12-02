@@ -2,7 +2,7 @@
 import type { StarbloomApp, ViewHandle } from "../../client/plugin-api.ts";
 import type { GtdModel, GtdProject } from "./model.ts";
 import { h, modelOf, onVaultChange, taskRow, chip, shortDate, settingsOf, reportError } from "./ui.ts";
-import { addProjectAction, capture, promptCapture } from "./actions.ts";
+import { addProjectAction, capture, clearCompleted, promptCapture } from "./actions.ts";
 
 export function mountDashboard(el: HTMLElement, state: Record<string, unknown>, app: StarbloomApp): ViewHandle {
   let context = typeof state.context === "string" ? state.context : "";
@@ -21,6 +21,7 @@ export function mountDashboard(el: HTMLElement, state: Record<string, unknown>, 
     name.addEventListener("click", () => { void app.workspace.openNote(p.path); });
     const meta = h("span", { class: "gtd-meta" });
     if (p.stalled) meta.append(chip("stalled: no next action", "gtd-chip-late"));
+    else if (p.status !== "active") meta.append(chip(`status: ${p.statusText}`, "gtd-chip-ctx"));
     else if (p.status === "active") { meta.append(chip(`${p.nextCount} next`)); if (p.waitingCount) meta.append(chip(`${p.waitingCount} waiting`)); }
     if (p.due) meta.append(chip(shortDate(p.due), p.overdue ? "gtd-chip-late" : p.due === today ? "gtd-chip-today" : ""));
     row.append(name, meta);
@@ -56,13 +57,24 @@ export function mountDashboard(el: HTMLElement, state: Record<string, unknown>, 
       h("span", { class: "gtd-big", text: String(m.inbox.length) }),
       h("span", { class: "gtd-inbox-label", text: m.inbox.length ? (m.inbox.length === 1 ? "item in your inbox" : "items in your inbox") : "Inbox zero" }),
       h("span", { class: "gtd-spacer" }),
+      m.inboxDone.length ? h("button", {
+        class: "gtd-btn", type: "button", text: `Clear completed (${m.inboxDone.length})`,
+        title: `Move the ticked items out of ${s.inbox} into ${s.doneFile}, under today's date`,
+        onclick: async (ev: Event) => {
+          const b = ev.currentTarget as HTMLButtonElement; b.disabled = true;
+          const r = await clearCompleted(app, m.inboxDone);
+          if (r.failed) app.ui.notify(`Moved ${r.moved}, ${r.failed} failed${r.firstError ? ": " + r.firstError : ""}`, "error");
+          else app.ui.notify(`Moved ${r.moved} completed item${r.moved === 1 ? "" : "s"} to ${s.doneFile}`, "success");
+          render();
+        },
+      }) : null,
       m.inbox.length ? h("button", { class: "gtd-btn gtd-btn-primary", type: "button", text: "Process", onclick: () => app.workspace.openView("gtd-process") }) : null,
     );
-    const quick = h("input", { class: "gtd-input", type: "text", placeholder: `Capture to ${s.inbox}, then Enter` }) as HTMLInputElement;
+    const quick = h("input", { class: "gtd-input", type: "text", placeholder: `Capture to ${s.inbox}, then Enter (separate several with " ;; ")` }) as HTMLInputElement;
     quick.addEventListener("keydown", async (e) => {
       if (e.key !== "Enter" || !quick.value.trim()) return;
       const v = quick.value; quick.value = "";
-      try { await capture(app, v); } catch (err) { reportError(app, err); quick.value = v; }
+      try { const n = await capture(app, v); if (n > 1) app.ui.notify(`Captured ${n} items`, "success"); } catch (err) { reportError(app, err); quick.value = v; }
     });
     root.append(h("section", { class: "gtd-section" }, inboxCard, quick));
 

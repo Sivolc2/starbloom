@@ -1,5 +1,5 @@
 // Edit YAML frontmatter keys without disturbing comments, key order or the note body.
-import { parseDocument, YAMLMap, isMap } from "yaml";
+import { parseDocument, visit, YAMLMap, isMap, type Scalar } from "yaml";
 
 // Same shape as parse.ts splitFrontmatter, but keeps the pieces so we can put them back.
 const FM = /^---(\r?\n)(?:([\s\S]*?)\r?\n)?((?:---|\.\.\.)[ \t]*)(\r?\n|$)/;
@@ -35,4 +35,53 @@ export function setFrontmatter(src: string, set: Record<string, unknown>, unset:
   const close = m ? m[3] + m[4] : "---" + eol;
   const block = open + (text ? text + eol : "") + close;
   return block + body;
+}
+
+/**
+ * Rewrite `[[links]]` in a frontmatter block (`fm` = the text from the opening `---` up to the body).
+ * `rewrite` maps the text inside one link to its replacement (null = leave alone). Replacements are escaped
+ * for the YAML scalar they sit in, so a name like `Ada's notes` or `A: B` never breaks the block.
+ */
+export function rewriteFrontmatterLinks(fm: string, rewrite: (inner: string) => string | null): string {
+  const m = FM.exec(fm);
+  if (!m) return fm;
+  const y0 = 3 + m[1].length;
+  const yaml = m[2] ?? "";
+  const doc = parseDocument(yaml);
+  const scalars: Scalar[] = [];
+  if (!doc.errors.length) visit(doc, { Scalar(_k, node) { if (node.range) scalars.push(node); } });
+  const hostOf = (a: number, b: number) => scalars.find((n) => n.range![0] <= a && b <= n.range![1]) ?? null;
+
+  type Hit = { from: number; to: number; inner: string };
+  const groups = new Map<Scalar | null, Hit[]>();
+  const loose: Hit[] = [];
+  for (const lm of yaml.matchAll(/\[\[([^\[\]\n]*?)\]\]/g)) {
+    const inner = rewrite(lm[1]);
+    if (inner === null) continue;
+    const hit = { from: lm.index!, to: lm.index! + lm[0].length, inner };
+    const host = hostOf(hit.from, hit.to);
+    if (!host) { loose.push(hit); continue; }
+    const g = groups.get(host);
+    if (g) g.push(hit); else groups.set(host, [hit]);
+  }
+
+  const edits: { from: number; to: number; text: string }[] = [];
+  for (const h of loose) {
+    // An unquoted `[[X]]` is a flow sequence in a flow sequence: only plain-safe text may stay unquoted.
+    const safe = !/[,\[\]{}]|: | #|:$|^[\s!&*|>'"%@`?:#-]|\s$/.test(h.inner);
+    edits.push({ from: h.from, to: h.to, text: safe ? "[[" + h.inner + "]]" : JSON.stringify("[[" + h.inner + "]]") });
+  }
+  for (const [host, hits] of groups) {
+    const [a, b] = host!.range!;
+    const esc = host!.type === "QUOTE_SINGLE" ? (t: string) => t.replace(/'/g, "''")
+      : host!.type === "QUOTE_DOUBLE" ? (t: string) => t.replace(/[\\"]/g, (c) => "\\" + c) : (t: string) => t;
+    let token = yaml.slice(a, b);
+    for (const h of [...hits].sort((x, y) => y.from - x.from)) token = token.slice(0, h.from - a) + esc("[[" + h.inner + "]]") + token.slice(h.to - a);
+    if (host!.type === "PLAIN" && /: | #|:$/.test(token)) token = JSON.stringify(token.replace(/\s*\n\s*/g, " "));
+    edits.push({ from: a, to: b, text: token });
+  }
+  edits.sort((x, y) => y.from - x.from);
+  let out = yaml;
+  for (const e of edits) out = out.slice(0, e.from) + e.text + out.slice(e.to);
+  return out === yaml ? fm : fm.slice(0, y0) + out + fm.slice(y0 + yaml.length);
 }

@@ -146,3 +146,22 @@ export function autoK(vecs: Vec[], opts: { seed?: number; kmin?: number; kmax?: 
   const pick = sweep.findIndex(([, s]) => s >= cutoff - 1e-12);
   return { res: results[pick], sweep };
 }
+
+/** Fold clusters smaller than `minSize` into the nearest larger cluster (by centroid), so a few stray
+ *  lines don't each become a "theme". Keeps at least one cluster; cluster ids are not renumbered (empty ones just vanish). */
+export function mergeSmallClusters(vecs: Vec[], res: KMeansResult, minSize: number): KMeansResult {
+  const size = new Int32Array(res.k);
+  for (const c of res.assign) size[c]++;
+  const keep = [...size.keys()].filter((c) => size[c] >= minSize);
+  if (!keep.length) keep.push(size.indexOf(Math.max(...size)));
+  if (keep.length === res.k) return res;
+  const assign = Int32Array.from(res.assign);
+  const sims = Float64Array.from(res.sims);
+  for (let i = 0; i < assign.length; i++) {
+    if (keep.includes(assign[i])) continue;
+    let bc = keep[0], bs = -Infinity;
+    for (const c of keep) { const s = dotC(vecs[i], res.centroids[c]); if (s > bs) { bs = s; bc = c; } }
+    assign[i] = bc; sims[i] = bs;
+  }
+  return { ...res, assign, sims };
+}

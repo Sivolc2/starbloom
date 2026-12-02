@@ -11,7 +11,7 @@ const HR_RE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*\r?$/;
 const LIST_RE = /^([ \t]*)([-*+]|\d{1,9}[.)])[ \t]+(.*)$/;
 const QUOTE_RE = /^ {0,3}>/;
 const TABLE_SEP_RE = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*\r?$/;
-const BRACKET_FIELD_RE = /[\[(]([\p{L}_][\p{L}\p{N}_ \-]{0,40}?)::[ \t]*([^\])\n]*)[\])]/gu;
+const BRACKET_FIELD_RE = /[\[(]([\p{L}_][\p{L}\p{N}_ \-]{0,40}?)::[ \t]*([^\])\n]{0,500})[\])]/gu;
 const OWN_FIELD_RE = /^[ \t]*(?:[-*+][ \t]+)?([\p{L}_][\p{L}\p{N}_\-]{0,40})::(?:[ \t]+(.*)|[ \t]*)$/u;
 
 const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];

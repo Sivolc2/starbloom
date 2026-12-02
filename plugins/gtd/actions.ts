@@ -1,18 +1,18 @@
 // Everything the GTD views write to the vault. Each function uses only the public StarbloomApp api.
 import type { StarbloomApp } from "../../client/plugin-api.ts";
 import {
-  buildActionLine, noteNameFor, projectNoteContent, removeLine, isoDate, type GtdSettings, type GtdTask,
+  buildActionLine, noteNameFor, projectNoteContent, removeLine, isoDate, splitCapture, doneHeading, type GtdSettings, type GtdTask,
 } from "./model.ts";
 import { settingsOf } from "./ui.ts";
 
 const oneLine = (s: string) => s.replace(/\s*\n\s*/g, " ").trim();
 
-/** Append `- [ ] text` to the inbox. */
-export async function capture(app: StarbloomApp, text: string): Promise<boolean> {
-  const t = oneLine(text);
-  if (!t) return false;
-  await app.api.append(settingsOf(app).inbox, `- [ ] ${t}`);
-  return true;
+/** Append `- [ ] text` to the inbox; text with ` ;; ` becomes several items. Returns how many were captured. */
+export async function capture(app: StarbloomApp, text: string): Promise<number> {
+  const items = splitCapture(text);
+  if (!items.length) return 0;
+  await app.api.append(settingsOf(app).inbox, items.map((t) => `- [ ] ${t}`).join("\n"));
+  return items.length;
 }
 
 /** Create a note if the index does not know it yet (an existing note is left alone). */
@@ -49,8 +49,26 @@ export async function removeTaskLine(app: StarbloomApp, t: GtdTask): Promise<voi
   await app.api.write(t.path, next, mtime);
 }
 
+/** File one ticked line away: into the done file under today's `## YYYY-MM-DD` heading. */
+async function fileDone(app: StarbloomApp, path: string, line: number, text: string, replaceWith?: string): Promise<void> {
+  const s = settingsOf(app);
+  await app.api.moveLine(path, line, text, s.doneFile, { heading: doneHeading(isoDate(new Date())), ...(replaceWith ? { replaceWith } : {}) });
+}
+
+/** "Do it now": the task is done and, when it came from the inbox, filed in the done file instead of left ticked in the inbox. */
 export async function doNow(app: StarbloomApp, t: GtdTask): Promise<void> {
-  await app.api.setTask(t.path, t.line, t.text, true);
+  if (t.path === settingsOf(app).inbox) await fileDone(app, t.path, t.line, t.text, `- [x] ${t.text}`);
+  else await app.api.setTask(t.path, t.line, t.text, true);
+}
+
+/** Move every ticked inbox line to the done file, top to bottom (so they keep their order there); each move shifts later lines up by one. */
+export async function clearCompleted(app: StarbloomApp, items: { path: string; line: number; text: string }[]): Promise<{ moved: number; failed: number; firstError?: string }> {
+  const r = { moved: 0, failed: 0, firstError: undefined as string | undefined };
+  for (const it of [...items].sort((a, b) => a.line - b.line)) {
+    try { await fileDone(app, it.path, it.line - r.moved, it.text); r.moved++; }
+    catch (e) { r.failed++; r.firstError ??= e instanceof Error ? e.message : String(e); }
+  }
+  return r;
 }
 
 export async function trash(app: StarbloomApp, t: GtdTask): Promise<void> {
@@ -104,8 +122,8 @@ export async function promptCapture(app: StarbloomApp): Promise<void> {
   const text = await app.ui.prompt({ title: "Capture to inbox", placeholder: "What has your attention?" });
   if (!text?.trim()) return;
   try {
-    await capture(app, text);
-    app.ui.notify("Captured to inbox", "success");
+    const n = await capture(app, text);
+    app.ui.notify(n > 1 ? `Captured ${n} items to inbox` : "Captured to inbox", "success");
   } catch (e) {
     app.ui.notify(`Could not capture: ${e instanceof Error ? e.message : String(e)}`, "error");
   }

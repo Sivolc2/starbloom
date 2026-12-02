@@ -152,3 +152,51 @@ test("rename: relativePath", () => {
   assert.equal(relativePath("a", "a/x.md"), "x.md");
   assert.equal(relativePath("a/b", "x.md"), "../../x.md");
 });
+
+import { parseDocument } from "yaml";
+
+test("rename: frontmatter links stay valid YAML when the new name has an apostrophe or a colon", () => {
+  for (const name of ["Ada's notes", "Ada: notes", "Ada, notes", 'Say "hi" there']) {
+    const fm = [
+      "---",
+      "a: '[[Ada]]'",
+      'b: "[[Ada]]"',
+      "c: [[Ada]]",
+      "d: [\"[[Ada]]\", '[[Ada|x]]']",
+      "e: see [[Ada]] now",
+      "f:",
+      "  - '[[Ada]]'",
+      "  - \"[[Ada#H]]\"",
+      "---",
+      "body [[Ada]]",
+    ].join("\n");
+    const files = { "Ada.md": "# H\n", "Home.md": fm };
+    const moves = [{ from: "Ada.md", to: name + ".md" }];
+    const { after } = run(files, moves);
+    const out = after["Home.md"];
+    const yaml = out.slice(4, out.indexOf("\n---\n", 3));
+    const doc = parseDocument(yaml);
+    assert.deepEqual(doc.errors.map((e) => e.message), [], `valid YAML for ${name}:\n${out}`);
+    const js = doc.toJS();
+    assert.ok(String(js.a).includes("[[" + name + "]]") || String(js.a).includes("[[" + name), `a for ${name}: ${js.a}`);
+    assert.ok(js.f.length === 2 && String(js.f[1]).includes("#H"));
+    assert.ok(String(js.e).startsWith("see [[") && String(js.e).endsWith(" now"));
+    const post = buildVault(after);
+    for (const o of post.index.outgoing("Home.md")) assert.equal(o.resolved, name + ".md", `link ${o.link.target} -> ${o.resolved}`);
+  }
+});
+
+test("rename: names containing # or ^ get a markdown link that resolves; md links are percent-encoded", () => {
+  for (const name of ["Plan #2", "Plan ^x", "100% done", "Q&A #1 (draft)"]) {
+    const files = {
+      "Plan.md": "# Goals\n",
+      "Home.md": "[[Plan]] [[Plan#Goals|goals]] ![[Plan]] [see](Plan.md#Goals) [b](Plan)\n",
+      "Sub/Other.md": "[[Plan|shown]] [up](../Plan.md)\n",
+    };
+    const moves = [{ from: "Plan.md", to: name + ".md" }];
+    const { after } = run(files, moves);
+    assertLinksPreserved(files, moves);
+    const post = buildVault(after);
+    for (const p of ["Home.md", "Sub/Other.md"]) for (const o of post.index.outgoing(p)) assert.equal(o.resolved, name + ".md", `${p}: ${o.link.target} (${name})\n${after[p]}`);
+  }
+});

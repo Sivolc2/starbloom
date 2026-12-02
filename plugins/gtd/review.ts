@@ -1,6 +1,6 @@
 // Weekly review: a guided checklist (Get clear, Get current, Get creative) that ends in a dated review note.
 import type { StarbloomApp, ViewHandle } from "../../client/plugin-api.ts";
-import { buildReviewNote, type GtdModel, type GtdProject } from "./model.ts";
+import { buildReviewNote, splitCapture, type GtdModel, type GtdProject } from "./model.ts";
 import { h, liveRegion, modelOf, onVaultChange, reportError, settingsOf, taskRow, taskSig, chip, shortDate } from "./ui.ts";
 import { addProjectAction, capture } from "./actions.ts";
 
@@ -35,7 +35,7 @@ export function mountReview(el: HTMLElement, _state: Record<string, unknown>, ap
   dump.addEventListener("keydown", async (e) => {
     if (e.key !== "Enter" || !dump.value.trim()) return;
     const v = dump.value.trim(); dump.value = "";
-    try { await capture(app, v); captured.push(v); dumped.append(h("li", { text: v })); } catch (err) { reportError(app, err); dump.value = v; }
+    try { await capture(app, v); for (const one of splitCapture(v)) { captured.push(one); dumped.append(h("li", { text: one })); } } catch (err) { reportError(app, err); dump.value = v; }
   });
   const head = step("Empty your head", "Get every open loop out of your mind and into the inbox. Each one goes straight to your inbox.", dump, dumped);
 
@@ -134,7 +134,7 @@ export function mountReview(el: HTMLElement, _state: Record<string, unknown>, ap
     liveRegion(sdHost, () => taskSig(model.someday) + "|" + model.somedayProjects.map((p) => p.path).join(","), (host) => {
       const any = model.someday.length + model.somedayProjects.length;
       if (!any) host.append(h("p", { class: "gtd-empty", text: "Nothing parked." }));
-      for (const p of model.somedayProjects) host.append(h("div", { class: "gtd-row" }, h("button", { class: "gtd-text", type: "button", text: p.title, onclick: () => void app.workspace.openNote(p.path) }), h("span", { class: "gtd-meta" }, chip("project"))));
+      for (const p of model.somedayProjects) host.append(h("div", { class: "gtd-row" }, h("button", { class: "gtd-text", type: "button", text: p.title, onclick: () => void app.workspace.openNote(p.path) }), h("span", { class: "gtd-meta" }, chip(`project · ${p.statusText}`))));
       for (const t of model.someday) host.append(taskRow(app, t, { ...rowOpts(), note: true }));
     }),
   ];

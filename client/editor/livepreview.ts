@@ -21,7 +21,7 @@ const lineDeco = (cls: string) => {
 const mark = (cls: string, attributes?: Record<string, string>) => Decoration.mark({ class: cls, attributes });
 const replaceWith = (widget: WidgetType) => Decoration.replace({ widget });
 
-const FIELD_RE = /[\[(]([\p{L}_][\p{L}\p{N}_ \-]{0,40}?)::[ \t]*([^\])\n]*)[\])]/gu;
+const FIELD_RE = /[\[(]([\p{L}_][\p{L}\p{N}_ \-]{0,40}?)::[ \t]*([^\])\n]{0,500})[\])]/gu;
 const HL_RE = /==(?=\S)([^=\n]+?)(?<=\S)==/g;
 const MATH_RE = /(?<![\\$])\$(?!\s|\$)([^$\n]+?)(?<!\s)\$(?![\d$])/g;
 const CALLOUT_RE = /^(\s*(?:>\s*)+)\[!([\w-]+)\]([+-]?)[ \t]*(.*)$/;

@@ -7,6 +7,7 @@
 // The returned `path` of an edit is the file's path BEFORE the move (apply edits, then move).
 import type { IndexedNote } from "./types.ts";
 import { VaultIndex, joinPath, normalizeTarget } from "./vault-index.ts";
+import { rewriteFrontmatterLinks } from "./frontmatter-edit.ts";
 
 export interface Move { from: string; to: string }
 export interface Edit { path: string; content: string }
@@ -56,7 +57,7 @@ export function planRename(index: VaultIndex, moves: Move[], content: (path: str
   );
 
   /** New wikilink inner text (target#sub|display) if the old one stops resolving to the moved file; else null. */
-  const rewriteWiki = (inner: string, kind: "wiki" | "prop", note: IndexedNote, newSrc: string): string | null => {
+  const rewriteWiki = (inner: string, kind: "wiki" | "prop", note: IndexedNote, newSrc: string, embed = false): string | null | { md: string } => {
     const bar = inner.indexOf("|");
     const left = bar >= 0 ? inner.slice(0, bar) : inner;
     const rest = bar >= 0 ? inner.slice(bar) : "";
@@ -73,9 +74,17 @@ export function planRename(index: VaultIndex, moves: Move[], content: (path: str
     const ext = keepMd ? ".md" : "";
     const full = (isNotePath(newT) ? newT.slice(0, -3) : newT) + ext;
     const short = post.linkTextFor(newT) + ext;
-    const candidates = target.includes("/") ? [full, short, newT] : [short, full, newT];
+    const candidates = (target.includes("/") ? [full, short, newT] : [short, full, newT]).filter((c) => !/[#|\[\]^]/.test(c));
     const text = candidates.find((c) => post.resolve(c, newSrc, kind) === newT);
-    if (text === undefined) return null;
+    if (text === undefined) {
+      // The new name holds characters a wikilink cannot carry (# | ^): point at it with a markdown link instead.
+      if (kind === "prop") return null;
+      const rel = relativePath(folderOf(newSrc), newT);
+      if (post.resolve(rel, newSrc, "md") !== newT) return null;
+      const label = rest ? rest.slice(1) : target.replace(/\.md$/i, "");
+      const dest = rel.split("/").map(encodeURIComponent).join("/").replace(/[()]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase());
+      return { md: (embed ? "!" : "") + "[" + label + "](" + dest + (sub ? "#" + encodeURIComponent(sub.slice(1)) : "") + ")" };
+    }
 
     // A link written with an alias keeps showing that alias after we point it at the real name.
     const bare = target.replace(/\.md$/i, "").toLowerCase();
@@ -107,8 +116,8 @@ export function planRename(index: VaultIndex, moves: Move[], content: (path: str
     if (isNotePath(newT) && !/\.md$/i.test(targetDecoded)) rel = rel.slice(0, -3);
     if (strictTarget(post, newSrc, rel) !== newT) return null;
     let out = rel;
-    if (angled) out = "<" + rel + hashPart + ">";
-    else if (/%[0-9a-f]{2}/i.test(pathPart) || /[\s()<>]/.test(rel)) {
+    if (angled) out = "<" + rel.replace(/[#%]/g, (c) => (c === "#" ? "%23" : "%25")) + hashPart + ">";
+    else if (/%[0-9a-f]{2}/i.test(pathPart) || /[\s()<>#%]/.test(rel)) {
       out = rel.split("/").map(encodeURIComponent).join("/").replace(/[()]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase()) + hashPart;
     } else out = rel + hashPart;
     return { from: ds, to: de, text: out };
@@ -127,21 +136,20 @@ export function planRename(index: VaultIndex, moves: Move[], content: (path: str
       if (link.kind === "wiki") {
         const m = /^(!?)\[\[([\s\S]*)\]\]$/.exec(raw);
         if (!m) continue;
-        const inner = rewriteWiki(m[2], "wiki", note, newSrc);
-        if (inner !== null) reps.push({ from: link.from, to: link.to, text: m[1] + "[[" + inner + "]]" });
+        const inner = rewriteWiki(m[2], "wiki", note, newSrc, m[1] === "!");
+        if (typeof inner === "string") reps.push({ from: link.from, to: link.to, text: m[1] + "[[" + inner + "]]" });
+        else if (inner) reps.push({ from: link.from, to: link.to, text: inner.md });
       } else {
         const r = rewriteMd(raw, link.target, note, newSrc);
         if (r) reps.push({ from: link.from + r.from, to: link.from + r.to, text: r.text });
       }
     }
 
-    // [[links]] inside frontmatter values.
+    // [[links]] inside frontmatter values: rewritten so the YAML stays valid.
     if (note.bodyStart > 0) {
       const fm = src.slice(0, note.bodyStart);
-      for (const m of fm.matchAll(/\[\[([^\[\]\n]*?)\]\]/g)) {
-        const inner = rewriteWiki(m[1], "prop", note, newSrc);
-        if (inner !== null) reps.push({ from: m.index!, to: m.index! + m[0].length, text: "[[" + inner + "]]" });
-      }
+      const next = rewriteFrontmatterLinks(fm, (inner) => { const r = rewriteWiki(inner, "prop", note, newSrc); return typeof r === "string" ? r : null; });
+      if (next !== fm) reps.push({ from: 0, to: note.bodyStart, text: next });
     }
 
     if (!reps.length) continue;

@@ -96,3 +96,40 @@ test("links: backlinks, unresolved, linkTextFor", () => {
   assert.equal(index.linkTextFor("G/C.md"), "C");
   assert.equal(index.linkTextFor("F/B.md"), "F/B");
 });
+
+test("parse: adversarial backtick, math and comment runs are linear time", () => {
+  const cases = [
+    "`".repeat(50_000),
+    "` ``".repeat(15_000),
+    "`a ``b ```c ````d ".repeat(4_000),
+    "<!--".repeat(30_000),
+    "$$ ".repeat(30_001),
+    "%% <!-- $$ ".repeat(8_000),
+    "[a](".repeat(20_000),
+    "[x](<".repeat(20_000),
+    "[k:: ".repeat(30_000),
+  ];
+  for (const src of cases) {
+    const t0 = performance.now();
+    const n = parseNote("X.md", src + "\n[[Real]]");
+    const ms = performance.now() - t0;
+    assert.ok(ms < 200, `parse took ${Math.round(ms)}ms for ${src.slice(0, 12)}`);
+    assert.ok(n.links.length <= 1);
+  }
+});
+
+test("parse: inline code and comments still mask links (CommonMark backtick runs)", () => {
+  const n = parseNote("X.md", "`[[a]]` ``[[b`c]]`` ```[[d]]``` [[e]] <!-- [[f]] --> %% [[g]] %% $$ [[h]] $$ `unclosed [[i]]");
+  assert.deepEqual(n.links.map((l) => l.target), ["e", "i"]);
+});
+
+test("parse: an encoded %23 in a markdown link is part of the file name, not a heading anchor", () => {
+  const n = parseNote("X.md", "[a](Plan%20%232.md) [b](Plan%20%232.md#Goals%20here)");
+  assert.deepEqual(n.links.map((l) => [l.target, l.subpath]), [["Plan #2.md", ""], ["Plan #2.md", "Goals here"]]);
+});
+
+test("md links: %23 in a file name is part of the name, a literal # starts the subpath", () => {
+  const n = parseNote("a.md", "[x](C%23%20notes.md#Intro)");
+  assert.equal(n.links[0].target, "C# notes.md");
+  assert.equal(n.links[0].subpath, "Intro");
+});

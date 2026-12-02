@@ -3,10 +3,13 @@ export interface FuzzyResult { score: number; positions: number[] }
 
 const isBoundary = (t: string, i: number) => i === 0 || !/[\p{L}\p{N}]/u.test(t[i - 1]);
 
+/** Lower-case and drop accents one character at a time, so match positions still index the original text. */
+const fold = (s: string) => s.toLowerCase().replace(/[\u00c0-\u024f]/g, (c) => c.normalize("NFD")[0]);
+
 export function fuzzyMatch(query: string, text: string): FuzzyResult | null {
-  const q = query.trim().toLowerCase();
+  const q = fold(query.trim());
   if (!q) return { score: 0, positions: [] };
-  const t = text.toLowerCase();
+  const t = fold(text);
   const at = t.indexOf(q);
   if (at >= 0) {
     const positions = Array.from({ length: q.length }, (_, i) => at + i);

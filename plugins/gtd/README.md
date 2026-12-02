@@ -23,7 +23,7 @@ Settings (`config.plugins.gtd`, defaults shown):
 { "inbox": "GTD/Inbox.md", "nextActionsTag": "next", "waitingTag": "waiting", "somedayTag": "someday",
   "projectsFolder": "Projects", "referenceFolder": "Reference", "reviewFolder": "GTD/Reviews",
   "contexts": ["@home", "@computer", "@phone", "@errands", "@office", "@anywhere"],
-  "nextActionsFile": "GTD/Next Actions.md", "somedayFile": "GTD/Someday.md" }
+  "nextActionsFile": "GTD/Next Actions.md", "somedayFile": "GTD/Someday.md", "doneFile": "GTD/Done.md" }
 ```
 
 Rules:
@@ -36,6 +36,8 @@ Rules:
 - **Project**: a note with `type: project` in its frontmatter, or any note under `projectsFolder`.
   `status` is `active` (default), `someday` or `done`. A task elsewhere that links `[[Project]]` belongs to that project.
 - **Stalled**: an active project with no next action and nothing waiting on someone. (Tasks of someday and done projects never appear as actions.)
+- **Done**: ticked inbox items ("Do it now", or ticked by hand) are filed in `doneFile` (`GTD/Done.md`) under a `## YYYY-MM-DD` heading; the dashboard's **Clear completed** button files the ones already ticked.
+- **Capture** accepts several items at once, separated by ` ;; `.
 - Tasks in `reviewFolder`, the templates folder and `.trash` are ignored.
 
 Processing rewrites the line as `- [ ] text @context #waiting [waiting:: Who] [since:: date] 📅 date`

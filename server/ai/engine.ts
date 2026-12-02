@@ -4,12 +4,15 @@ import type { Block, Cluster, RelatedHit } from "../../core/types.ts";
 import { splitBlocks, plainText, isContentBlock, addFieldToBlock, removeFieldFromBlock, validField, validValue } from "../../core/blocks.ts";
 import { parseSearch, matchesMeta, searchVault } from "../../core/search.ts";
 import type { AiHost } from "./host.ts";
+import { promises as fsp } from "node:fs";
+import { join, isAbsolute } from "node:path";
+import { withLock } from "./mutex.ts";
 import { tokenize, surface } from "./text.ts";
 import {
   buildTfidf, vectorize, buildBm25, bm25Scores, dot, normalizeDense, topTermsPerClass,
   type Vec, type SparseVec, type TfidfModel, type Bm25,
 } from "./tfidf.ts";
-import { kmeans, autoK } from "./kmeans.ts";
+import { kmeans, autoK, mergeSmallClusters } from "./kmeans.ts";
 import { chatComplete, chatConfigured, embedBatch, embeddingsConfigured, extractJson } from "./llm.ts";
 import { LabelStore, EmbeddingCache, type Suggestion } from "./store.ts";
 
@@ -43,6 +46,41 @@ function preview(b: Block, n = 200): string {
   return clip(plainText(b.text), n);
 }
 const headingOf = (b: Block) => b.headings[b.headings.length - 1] ?? "";
+
+export const SUMMARY_BUDGET = 6000;
+const SUMMARY_PER_BLOCK = 400;
+
+/** Order by date (undated last), then keep an even sample whose excerpts fit the character budget. */
+export function sampleForSummary(blocks: Block[], budget = SUMMARY_BUDGET): { picked: Block[]; total: number } {
+  const sorted = [...blocks].sort((a, b) =>
+    (a.date && b.date ? (a.date < b.date ? -1 : a.date > b.date ? 1 : 0) : a.date ? -1 : b.date ? 1 : 0)
+    || (a.path < b.path ? -1 : a.path > b.path ? 1 : a.startLine - b.startLine));
+  const cost = (b: Block) => Math.min(SUMMARY_PER_BLOCK, plainText(b.text).length) + 40;
+  let sum = 0;
+  for (const b of sorted) sum += cost(b);
+  if (sum <= budget) return { picked: sorted, total: sorted.length };
+  const pick = (n: number) => Array.from({ length: n }, (_, i) => sorted[Math.floor(((i + 0.5) * sorted.length) / n)]);
+  let n = Math.max(1, Math.min(sorted.length, Math.floor(budget / (sum / sorted.length))));
+  let picked = pick(n);
+  // Re-sample (rather than cut the tail) until it fits, so the sample always spans the whole range.
+  while (n > 1 && picked.reduce((a, b) => a + cost(b), 0) > budget) picked = pick(--n);
+  return { picked, total: sorted.length };
+}
+
+interface ClusterUnit { key: string; rep: Block; blocks: Block[]; text: string; tokens: string[]; feat: string[] }
+
+/**
+ * The block's innermost heading as weak features: the whole phrase plus each word, namespaced with "§" so they never mix with
+ * body words ("Evening reflection" -> "§evening reflection", "§evening", "§reflection"). Dated headings (any digit) are skipped.
+ */
+export function headingFeatures(b: Block): string[] {
+  const h = headingOf(b);
+  if (!h || /\d/.test(h)) return [];
+  const words = (h.toLowerCase().match(/\p{L}{3,}/gu) ?? []).filter((w) => !HEADING_STOP.has(w));
+  if (!words.length) return [];
+  return ["§" + words.join(" "), ...words.map((w) => "§" + w)];
+}
+const HEADING_STOP = new Set(["the", "and", "for", "with", "from", "about", "notes", "note"]);
 
 export class AiEngine {
   host: AiHost;
@@ -237,21 +275,52 @@ export class AiEngine {
   }
 
   // ---- clustering ----
-  async cluster(opts: { query?: string; k?: number; name?: boolean }): Promise<{ clusters: Cluster[]; method: string }> {
-    const cfg = this.host.config().ai;
-    const all = this.scopedBlocks(opts.query).filter(isContentBlock);
-    if (all.length < 2) return { clusters: [], method: "none (fewer than 2 blocks in scope)" };
+  /** Units to cluster: one per passage, or one per note ("notes" granularity). */
+  private clusterUnits(blocks: Block[], granularity: "passages" | "notes", headings: boolean): ClusterUnit[] {
+    const feat = (bs: Block[]): string[] => {
+      if (!headings) return [];
+      const seen = new Set<string>();
+      for (const b of bs) for (const t of headingFeatures(b)) seen.add(t);
+      return [...seen];
+    };
+    if (granularity === "passages") {
+      return blocks.map((b) => ({ key: b.id, rep: b, blocks: [b], text: this.embedText(b), tokens: this.tokensOf(b), feat: feat([b]) }));
+    }
+    const byPath = new Map<string, Block[]>();
+    for (const b of blocks) (byPath.get(b.path) ?? byPath.set(b.path, []).get(b.path)!).push(b);
+    return [...byPath.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([path, bs]) => ({
+      key: `note:${path}`, rep: bs[0], blocks: bs,
+      text: clip(bs.map((b) => plainText(b.text)).join("\n"), 2000),
+      tokens: bs.flatMap((b) => this.tokensOf(b)), feat: feat(bs),
+    }));
+  }
 
-    let blocks = all;
+  /** Whether most of the blocks live in the daily-notes folder (heading trails like "Evening reflection" then recur). */
+  private mostlyDaily(blocks: Block[]): boolean {
+    const folder = (this.host.config().dailyFolder ?? "").replace(/\/+$/, "");
+    if (!folder || !blocks.length) return false;
+    return blocks.filter((b) => b.path.startsWith(folder + "/")).length * 2 >= blocks.length;
+  }
+
+  async cluster(opts: { query?: string; k?: number; name?: boolean; granularity?: "passages" | "notes"; headings?: boolean }): Promise<{ clusters: Cluster[]; method: string }> {
+    const cfg = this.host.config().ai;
+    const content = this.scopedBlocks(opts.query).filter(isContentBlock);
+    const granularity = opts.granularity === "notes" ? "notes" : "passages";
+    const useHeadings = opts.headings ?? this.mostlyDaily(content);
+    const all = this.clusterUnits(content, granularity, useHeadings);
+    const unit = granularity === "notes" ? "notes" : "blocks";
+    if (all.length < 2) return { clusters: [], method: `none (fewer than 2 ${unit} in scope)` };
+
+    let units = all;
     let vecs: Vec[];
     let method: string;
-    const tokensAll = all.map((b) => this.tokensOf(b));
+    const tokensAll = all.map((u) => u.tokens);
     let tokens = tokensAll;
     let usedEmb = false;
     let embNote = "";
     if (embeddingsConfigured(cfg) && Date.now() >= this.embedFailUntil) {
       try {
-        vecs = await this.embedTexts(all.map((b) => this.embedText(b)));
+        vecs = await this.embedTexts(all.map((u) => u.text));
         method = `embeddings:${cfg.embeddings.model}+kmeans`;
         usedEmb = true;
         this.lastEmbedError = "";
@@ -264,19 +333,24 @@ export class AiEngine {
       }
     } else { vecs = []; method = ""; }
     if (!usedEmb) {
-      let model = buildTfidf(tokensAll, { minDf: 2 });
-      if (model.terms.length < 3) model = buildTfidf(tokensAll);
+      // Heading features are separate tokens (prefixed) appended once, so they only nudge the vectors and never show up as terms.
+      const featured = all.map((u) => (u.feat.length ? [...u.tokens, ...u.feat] : u.tokens));
+      let model = buildTfidf(featured, { minDf: 2 });
+      if (model.terms.length < 3) model = buildTfidf(featured);
       const keep = model.vecs.map((v, i) => (v.idx.length ? i : -1)).filter((i) => i >= 0);
-      blocks = keep.map((i) => all[i]);
+      units = keep.map((i) => all[i]);
       tokens = keep.map((i) => tokensAll[i]);
       vecs = keep.map((i) => model.vecs[i]);
       method = "tfidf+kmeans" + embNote;
     }
-    if (blocks.length < 2) return { clusters: [], method: method + " (too little shared vocabulary)" };
+    if (units.length < 2) return { clusters: [], method: method + " (too little shared vocabulary)" };
 
-    const k = opts.k && opts.k >= 1 ? Math.min(Math.floor(opts.k), blocks.length) : undefined;
-    const res = k ? kmeans(vecs, k) : autoK(vecs).res;
-    method += `(k=${res.k}${k ? "" : ", auto"})`;
+    const k = opts.k && opts.k >= 1 ? Math.min(Math.floor(opts.k), units.length) : undefined;
+    let res = k ? kmeans(vecs, k) : autoK(vecs).res;
+    // Auto mode: stray singletons and pairs are not themes; fold them into the nearest real cluster.
+    if (!k && units.length >= 12) res = mergeSmallClusters(vecs, res, Math.max(3, Math.round(units.length * 0.02)));
+    const flags = [granularity === "notes" ? "notes" : "", !usedEmb && all.some((u) => u.feat.length) ? "headings" : "", k ? "" : "auto"].filter(Boolean);
+    method += `(k=${new Set(res.assign).size}${flags.length ? ", " + flags.join(", ") : ""})`;
 
     const groups: number[][] = Array.from({ length: res.k }, () => []);
     res.assign.forEach((c, i) => groups[c].push(i));
@@ -292,11 +366,14 @@ export class AiEngine {
         .sort((a, b) => b.score - a.score || a.i - b.i)
         .slice(0, 300)
         .map(({ i, score }) => {
-          const b = blocks[i];
+          const u = units[i];
+          const b = u.rep;
           const seg: Cluster["segments"][number] = {
-            id: b.id, path: b.path, heading: headingOf(b), startLine: b.startLine, score: Math.round(score * 1000) / 1000, preview: preview(b),
+            id: granularity === "notes" ? u.key : b.id, path: b.path, heading: granularity === "notes" ? "" : headingOf(b),
+            startLine: b.startLine, score: Math.round(score * 1000) / 1000, preview: preview(b),
           };
-          if (b.date) seg.date = b.date;
+          const date = u.blocks.find((x) => x.date)?.date;
+          if (date) seg.date = date;
           return seg;
         }),
     }));
@@ -332,6 +409,52 @@ export class AiEngine {
     ], { timeoutMs: 20000, maxTokens: 24 });
     const name = reply.split("\n")[0].replace(/^["'`*\s]+|["'`*.\s]+$/g, "").trim();
     return name && name.length <= 48 ? name : "";
+  }
+
+  // ---- summaries ----
+  /**
+   * Summarise a set of passages (a query's blocks, or explicit `path#blockId` keys) with the chat model.
+   * At most SUMMARY_BUDGET characters of excerpts are sent; when there are more, passages are sampled evenly across time.
+   */
+  async summarize(opts: { query?: string; blockIds?: string[] }): Promise<{ summary: string; method: string }> {
+    const cfg = this.host.config().ai;
+    if (!chatConfigured(cfg)) throw new HttpError(400, "chat model is not configured (set ai.chat in .starbloom/config.json)");
+    let blocks: Block[];
+    if (Array.isArray(opts.blockIds)) {
+      const seen = new Set<string>();
+      blocks = [];
+      for (const key of opts.blockIds.slice(0, 2000)) {
+        if (typeof key !== "string" || seen.has(key)) continue;
+        seen.add(key);
+        const cut = key.lastIndexOf("#");
+        if (cut <= 0) continue;
+        const b = this.blocksOf(key.slice(0, cut)).find((x) => x.id === key.slice(cut + 1));
+        if (b && isContentBlock(b)) blocks.push(b);
+      }
+    } else if (typeof opts.query === "string") {
+      blocks = this.scopedBlocks(opts.query).filter(isContentBlock);
+    } else throw new HttpError(400, "query or blockIds is required");
+    if (!blocks.length) throw new HttpError(404, "no passages to summarise");
+
+    const { picked, total } = sampleForSummary(blocks);
+    const lines = picked.map((b) => {
+      const where = [b.date ?? "undated", b.path.split("/").pop()!.replace(/\.md$/i, ""), headingOf(b)].filter(Boolean).join(" · ");
+      return `[${where}] ${clip(plainText(b.text), SUMMARY_PER_BLOCK)}`;
+    });
+    let reply: string;
+    try {
+      reply = await chatComplete(cfg, [
+        {
+          role: "system",
+          content: "You summarise passages from a personal notebook. Write 3 to 6 plain sentences on what recurs and what changes over time. " +
+            "Use only the excerpts, mention dates where they help, and do not invent anything. No headings or bullet points.",
+        },
+        { role: "user", content: lines.join("\n\n") },
+      ], { timeoutMs: 45000, maxTokens: 500 });
+    } catch (e) { throw new HttpError(502, `chat model failed: ${(e as Error).message}`); }
+    const summary = reply.trim();
+    if (!summary) throw new HttpError(502, "chat model returned an empty summary");
+    return { summary, method: `chat:${cfg.chat.model} (${picked.length} of ${total} passages)` };
   }
 
   // ---- related & retrieval ----
@@ -549,7 +672,28 @@ export class AiEngine {
     if (!path || !blockId || !field) throw new HttpError(400, "path, blockId and field are required");
     if (!validField(field)) throw new HttpError(400, "invalid field name");
     await this.labels.load();
+    // Serialise per note (and the sidecar): concurrent accepts must each see the previous one's write.
+    return withLock(opts.action === "dismiss" ? "labels-sidecar" : "note:" + path, () => this.labelLocked(opts));
+  }
 
+  /** Current text of a note from disk, refusing anything that resolves outside the vault root. */
+  private async readFresh(path: string): Promise<string> {
+    if (!path || path.includes("\0") || isAbsolute(path) || path.split(/[\\/]/).includes("..")) throw new HttpError(400, "invalid path");
+    let abs: string;
+    try {
+      const root = await fsp.realpath(this.host.root);
+      abs = await fsp.realpath(join(root, path));
+      if (abs !== root && !abs.startsWith(root + "/") && !abs.startsWith(root + "\\")) throw new HttpError(400, "path is outside the vault");
+    } catch (e) {
+      if (e instanceof HttpError) throw e;
+      throw new HttpError(404, `no such note: ${path}`);
+    }
+    try { return await fsp.readFile(abs, "utf8"); } catch { throw new HttpError(404, `no such note: ${path}`); }
+  }
+
+  private async labelLocked(opts: { path: string; blockId: string; field: string; value: string; action: string }): Promise<{ mtime?: number }> {
+    const { path, blockId, field } = opts;
+    const value = (opts.value ?? "").trim();
     if (opts.action === "dismiss") {
       if (!value) throw new HttpError(400, "value is required");
       this.labels.dismiss(path, blockId, field, value);
@@ -558,9 +702,9 @@ export class AiEngine {
     }
     if (opts.action !== "accept" && opts.action !== "remove") throw new HttpError(400, `unknown action "${opts.action}"`);
 
-    const src = this.host.content(path);
-    if (src === undefined) throw new HttpError(404, `no such note: ${path}`);
-    const block = splitBlocks(path, src, this.host.index.notes.get(path)).find((b) => b.id === blockId);
+    // Read what is on disk now, not the in-memory cache: an outside edit the watcher has not indexed yet must survive.
+    const src = await this.readFresh(path);
+    const block = splitBlocks(path, src).find((b) => b.id === blockId);
     if (!block) throw new HttpError(409, "block no longer exists (the note changed); refresh and try again");
 
     if (opts.action === "accept") {

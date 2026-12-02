@@ -18,6 +18,8 @@ export interface GtdSettings {
   nextActionsFile: string;
   /** Where "someday" items from the inbox go. */
   somedayFile: string;
+  /** Where completed inbox items are filed, under a `## YYYY-MM-DD` heading. */
+  doneFile: string;
   [key: string]: unknown;
 }
 
@@ -32,6 +34,7 @@ export const GTD_DEFAULTS: GtdSettings = {
   contexts: ["@home", "@computer", "@phone", "@errands", "@office", "@anywhere"],
   nextActionsFile: "GTD/Next Actions.md",
   somedayFile: "GTD/Someday.md",
+  doneFile: "GTD/Done.md",
 };
 
 const strip = (s: string) => s.replace(/^#/, "").trim().toLowerCase();
@@ -78,6 +81,16 @@ export function parseDueInput(input: string, today: string): string | null {
   }
   return null;
 }
+
+// ---------------------------------------------------------------- capture / inbox housekeeping
+
+/** Capture input may hold several items separated by ` ;; `. */
+export function splitCapture(text: string): string[] {
+  return text.split(/\s;;\s/).map((x) => x.replace(/\s*\n\s*/g, " ").trim()).filter(Boolean);
+}
+
+/** Heading under which completed items are filed in the done file. */
+export const doneHeading = (today: string) => `## ${today}`;
 
 // ---------------------------------------------------------------- task text
 
@@ -227,6 +240,8 @@ export interface GtdProject {
   path: string;
   title: string;
   status: "active" | "someday" | "done";
+  /** The status as written in the note ("on-hold", "paused", ...). */
+  statusText: string;
   nextCount: number;
   waitingCount: number;
   /** Active with no next action and nothing being waited on. */
@@ -240,6 +255,8 @@ export interface ContextGroup { context: string; tasks: GtdTask[] }
 export interface GtdModel {
   today: string;
   inbox: GtdTask[];
+  /** Ticked items still sitting in the inbox note (to be filed away with "Clear completed"). */
+  inboxDone: { path: string; line: number; text: string }[];
   next: GtdTask[];
   nextByContext: ContextGroup[];
   waiting: GtdTask[];
@@ -292,6 +309,7 @@ export function buildModel(index: IndexLike, s: GtdSettings = GTD_DEFAULTS, opts
   const projectNotes = new Map<string, IndexedNote>();
   for (const n of notes) if (isProjectNote(n, s)) projectNotes.set(n.path, n);
 
+  const inboxDone: GtdModel["inboxDone"] = [];
   const inbox: GtdTask[] = [], next: GtdTask[] = [], waiting: GtdTask[] = [], someday: GtdTask[] = [];
   const counts = new Map<string, { next: number; waiting: number }>();
   const bump = (p: string | undefined, k: "next" | "waiting") => {
@@ -304,7 +322,7 @@ export function buildModel(index: IndexLike, s: GtdSettings = GTD_DEFAULTS, opts
   for (const note of notes) {
     const inThisProject = projectNotes.has(note.path);
     for (const t of note.tasks) {
-      if (t.done) continue;
+      if (t.done) { if (note.path === s.inbox) inboxDone.push({ path: note.path, line: t.line, text: t.text }); continue; }
       const p = parseTaskText(t.text, s);
       let project: string | undefined = inThisProject ? note.path : undefined;
       for (const l of p.links) {
@@ -337,7 +355,7 @@ export function buildModel(index: IndexLike, s: GtdSettings = GTD_DEFAULTS, opts
     const due = typeof n.frontmatter.due === "string" ? n.frontmatter.due.slice(0, 10)
       : n.frontmatter.due instanceof Date ? isoDate(n.frontmatter.due) : undefined;
     projects.push({
-      path, title: n.title, status, nextCount: c.next, waitingCount: c.waiting,
+      path, title: n.title, status, statusText: String(n.frontmatter.status ?? "active").trim() || "active", nextCount: c.next, waitingCount: c.waiting,
       stalled: status === "active" && c.next + c.waiting === 0,
       due, overdue: status === "active" && !!due && due < today,
     });
@@ -374,7 +392,7 @@ export function buildModel(index: IndexLike, s: GtdSettings = GTD_DEFAULTS, opts
   };
 
   return {
-    today, inbox, next, nextByContext, waiting, someday,
+    today, inbox, inboxDone, next, nextByContext, waiting, someday,
     somedayProjects: projects.filter((p) => p.status === "someday"),
     projects, due, contexts,
   };
