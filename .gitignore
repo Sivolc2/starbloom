@@ -1,0 +1,6 @@
+node_modules/
+dist/
+.DS_Store
+demo-vault/.starbloom/cache/
+demo-vault/.trash/
+*.log

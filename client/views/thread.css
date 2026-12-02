@@ -1,0 +1,52 @@
+.ct-thread { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--bg); color: var(--ink); outline: none; }
+.ct-bar { display: flex; align-items: center; gap: 8px; padding: 6px 14px; border-bottom: 1px solid var(--rule); flex: none; font: 11px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.ct-bar .ct-title { color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ct-bar .ct-sp { flex: 1; }
+.ct-bar input { background: var(--bg-2); color: var(--ink); border: 1px solid var(--rule); border-radius: var(--radius); padding: 3px 6px; font: 12px var(--font-ui); letter-spacing: 0; text-transform: none; width: 180px; }
+.ct-bar input:focus { outline: 1px solid var(--accent); }
+.ct-btn { background: none; border: 1px solid var(--rule); border-radius: var(--radius); color: var(--ink-2); cursor: pointer; font: inherit; letter-spacing: inherit; text-transform: inherit; padding: 3px 8px; }
+.ct-btn:hover { color: var(--ink); border-color: var(--ink-2); }
+.ct-btn[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+.ct-main { display: flex; flex: 1; min-height: 0; }
+.ct-scroll { flex: 1; overflow-y: auto; position: relative; padding: 0 24px 80px; scroll-behavior: auto; }
+.ct-col { max-width: 760px; margin: 0 auto; }
+.ct-month { margin: 28px 0 0; padding-bottom: 4px; font: 10.5px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); border-bottom: 1px solid var(--rule); }
+.ct-entry { min-height: 90px; border-bottom: 1px solid var(--rule); padding-bottom: 14px; }
+.ct-entry.ct-current .ct-head { border-left-color: var(--accent); }
+.ct-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: baseline; gap: 10px; padding: 8px 0 6px 10px; margin-left: -10px; background: var(--bg); border-left: 2px solid transparent; }
+.ct-date { font: 600 14px var(--font-ui); color: var(--ink); }
+.ct-note { font: 11px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); cursor: pointer; background: none; border: none; padding: 0; }
+.ct-note:hover { color: var(--accent); }
+.ct-head .ct-sp { flex: 1; }
+.ct-edit-done { display: none; }
+.ct-editing .ct-edit-done { display: inline-block; }
+.ct-body { cursor: text; line-height: 1.65; }
+.ct-body.ct-pending { color: var(--muted); font: 12px var(--font-mono); padding: 10px 0; }
+.ct-editing .ct-body { cursor: auto; }
+.ct-para { padding: 6px 0 6px 10px; border-left: 1px solid var(--rule); margin: 6px 0; }
+.ct-para:hover { border-left-color: var(--accent); }
+.ct-para > .ct-where { display: block; margin-top: 2px; font: 10.5px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.ct-hint { font: 11px var(--font-mono); color: var(--muted); margin: 6px 0; }
+.ct-empty { padding: 40px 0; color: var(--muted); text-align: center; font: 13px var(--font-ui); }
+.ct-error { color: var(--accent); font: 12px var(--font-mono); padding: 8px 0; }
+
+.ct-rail { width: 92px; flex: none; overflow-y: auto; padding: 12px 10px 40px 4px; border-left: 1px solid var(--rule); font: 10px var(--font-mono); color: var(--muted); }
+.ct-rail-month { margin-top: 12px; }
+.ct-rail-month:first-child { margin-top: 0; }
+.ct-rail-label { letter-spacing: .08em; text-transform: uppercase; margin-bottom: 4px; }
+.ct-rail-weeks { display: flex; flex-direction: column; gap: 3px; }
+.ct-rail-week { display: flex; flex-wrap: wrap; gap: 2px; }
+.ct-tick { width: 9px; height: 12px; background: var(--rule); border: none; padding: 0; cursor: pointer; border-radius: 1px; }
+.ct-tick:hover { background: var(--ink-2); }
+.ct-tick.ct-on { background: var(--accent); }
+.ct-embed-thread { border: 1px solid var(--rule); border-radius: var(--radius); margin: 12px 0; }
+.ct-embed-thread .ct-scroll { max-height: 520px; padding: 0 16px 16px; }
+.ct-embed-thread .ct-main { display: block; }
+
+.ct-panel { padding: 12px 14px; font: 12px var(--font-ui); color: var(--ink-2); }
+.ct-panel h4 { margin: 0 0 8px; font: 500 10.5px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.ct-panel .ct-pos { color: var(--ink); font-size: 13px; margin-bottom: 10px; }
+.ct-panel a { display: block; color: var(--link); cursor: pointer; padding: 2px 0; text-decoration: none; }
+.ct-panel a:hover { color: var(--accent); }
+.ct-panel .ct-dim { color: var(--muted); }
+.ct-panel .ct-btn { margin-top: 10px; }

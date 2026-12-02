@@ -1,0 +1,59 @@
+/* Design tokens: "Drafting paper" (see docs/DESIGN.md). Every module uses these variables, never raw colours. */
+:root {
+  --bg: #f4f1ea;
+  --bg-2: #ebe7dd;
+  --bg-3: #e2ddd1;
+  --ink: #1d1d1b;
+  --ink-2: #4a4945;
+  --muted: #8a877e;
+  --rule: rgba(29, 29, 27, 0.14);
+  --accent: #e8462a;
+  --accent-ink: #ffffff;
+  --link: #2f5d8a;
+  --unresolved: #a0522d;
+  --hl: rgba(232, 70, 42, 0.16);
+  --font-ui: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-text: var(--font-ui);
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --radius: 3px;
+  --shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.12);
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --bg: #1a1a18;
+  --bg-2: #222220;
+  --bg-3: #2b2b28;
+  --ink: #ece8df;
+  --ink-2: #b9b5ab;
+  --muted: #7c7a73;
+  --rule: rgba(236, 232, 223, 0.14);
+  --accent: #ff6a4d;
+  --accent-ink: #1a1a18;
+  --link: #8db4dc;
+  --unresolved: #d08a5c;
+  --hl: rgba(255, 106, 77, 0.22);
+  color-scheme: dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #1a1a18;
+    --bg-2: #222220;
+    --bg-3: #2b2b28;
+    --ink: #ece8df;
+    --ink-2: #b9b5ab;
+    --muted: #7c7a73;
+    --rule: rgba(236, 232, 223, 0.14);
+    --accent: #ff6a4d;
+    --accent-ink: #1a1a18;
+    --link: #8db4dc;
+    --unresolved: #d08a5c;
+    --hl: rgba(255, 106, 77, 0.22);
+    color-scheme: dark;
+  }
+}
+
+:root[data-font="serif"] {
+  --font-text: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+}

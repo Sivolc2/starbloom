@@ -1,0 +1,61 @@
+/* Reading view and rendered widgets (also used inside the editor's block widgets). */
+.reading { font-family: var(--font-text); font-size: 16px; line-height: 1.65; color: var(--ink); overflow-wrap: anywhere; }
+.reading > :first-child { margin-top: 0; }
+.reading h1, .reading h2, .reading h3, .reading h4, .reading h5, .reading h6 { line-height: 1.3; margin: 1.5em 0 0.5em; font-weight: 700; }
+.reading h1 { font-size: 1.9em; } .reading h2 { font-size: 1.5em; } .reading h3 { font-size: 1.25em; }
+.reading h4 { font-size: 1.1em; } .reading h5, .reading h6 { font-size: 1em; color: var(--ink-2); }
+.reading p { margin: 0.7em 0; }
+.reading a { color: var(--link); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--link) 40%, transparent); }
+.reading a:hover { text-decoration-color: var(--accent); color: var(--accent); }
+.reading a.wikilink.unresolved, .reading a.internal-link.unresolved { color: var(--unresolved); text-decoration: underline dashed; text-underline-offset: 3px; }
+.reading a.tag { color: var(--accent); background: var(--hl); border-radius: 999px; padding: 0.02em 0.5em; font-size: 0.88em; text-decoration: none; }
+.reading mark { background: var(--hl); }
+.reading code { font-family: var(--font-mono); font-size: 0.9em; background: var(--bg-2); padding: 0.1em 0.35em; border-radius: var(--radius); }
+.reading pre { background: var(--bg-2); border-radius: var(--radius); padding: 12px 14px; overflow-x: auto; margin: 0.9em 0; }
+.reading pre code { background: none; padding: 0; font-size: 0.86em; }
+.reading blockquote { margin: 0.9em 0; padding: 0 0 0 14px; border-left: 2px solid var(--rule); color: var(--ink-2); }
+.reading hr { border: none; border-top: 1px solid var(--rule); margin: 1.6em 0; }
+.reading img { max-width: 100%; height: auto; border-radius: var(--radius); }
+.reading table { border-collapse: collapse; margin: 1em 0; font-size: 0.95em; }
+.reading th, .reading td { border: 1px solid var(--rule); padding: 6px 12px; text-align: left; }
+.reading th { background: var(--bg-2); font-family: var(--font-mono); font-size: 0.78em; text-transform: uppercase; letter-spacing: 0.06em; font-weight: 500; color: var(--ink-2); }
+.reading ul, .reading ol { padding-left: 1.5em; }
+.reading li { margin: 0.2em 0; }
+.reading li.task-list-item { list-style: none; margin-left: -1.3em; }
+.reading li.task-done { color: var(--muted); }
+.reading .task-checkbox { accent-color: var(--accent); margin-right: 0.5em; cursor: pointer; vertical-align: -0.1em; }
+.reading .footnotes { font-size: 0.88em; color: var(--ink-2); border-top: 1px solid var(--rule); margin-top: 2em; }
+.reading .footnote-ref a { text-decoration: none; }
+
+.reading .math-block { text-align: center; margin: 1em 0; overflow-x: auto; }
+.reading .math-error { color: var(--accent); font-family: var(--font-mono); }
+
+.reading .callout { margin: 1em 0; border: none; border-left: 3px solid var(--link); border-radius: 0 var(--radius) var(--radius) 0; background: color-mix(in srgb, var(--link) 7%, transparent); padding: 0; color: var(--ink); }
+.reading .callout-title { display: flex; gap: 8px; align-items: baseline; padding: 8px 14px; font-weight: 600; cursor: default; }
+.reading .callout[data-fold] .callout-title { cursor: pointer; }
+.reading .callout-icon::before { content: attr(data-x); }
+.reading .callout-title::before { content: attr(data-callout); }
+.reading .callout > .callout-title .callout-icon { font-family: var(--font-mono); font-size: 0.7em; text-transform: uppercase; letter-spacing: 0.08em; color: var(--link); }
+.reading .callout-body { padding: 0 14px 6px; }
+.reading .callout-body > :first-child { margin-top: 0; }
+.reading .callout.collapsed .callout-body { display: none; }
+.reading .callout[data-callout="warning"], .reading .callout[data-callout="caution"], .reading .callout[data-callout="danger"], .reading .callout[data-callout="bug"], .reading .callout[data-callout="failure"] { border-left-color: var(--accent); background: var(--hl); }
+.reading .callout[data-callout="tip"], .reading .callout[data-callout="success"], .reading .callout[data-callout="check"] { border-left-color: var(--unresolved); background: color-mix(in srgb, var(--unresolved) 9%, transparent); }
+
+.reading .embed { display: block; margin: 0.8em 0; }
+.reading .embed-missing, .reading .embed-cycle { color: var(--unresolved); font-family: var(--font-mono); font-size: 0.85em; padding: 6px 10px; border: 1px dashed var(--unresolved); border-radius: var(--radius); }
+.reading .embed-note { border-left: 2px solid var(--accent); padding: 2px 0 2px 14px; background: color-mix(in srgb, var(--bg-2) 60%, transparent); border-radius: 0 var(--radius) var(--radius) 0; }
+.reading .embed-title { display: inline-block; font-family: var(--font-mono); font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); text-decoration: none; margin-top: 4px; }
+.reading .embed-title:hover { color: var(--accent); }
+.reading .embed-body { font-size: 0.97em; }
+.reading .embed-pdf { width: 100%; height: 560px; border: 1px solid var(--rule); border-radius: var(--radius); }
+.reading audio, .reading video { max-width: 100%; }
+.reading .starbloom-codeblock { margin: 1em 0; }
+
+/* highlight.js, token colours from the design tokens */
+.hljs-keyword, .hljs-selector-tag, .hljs-built_in, .hljs-literal { color: var(--accent); }
+.hljs-string, .hljs-attr, .hljs-template-variable, .hljs-regexp { color: var(--link); }
+.hljs-number, .hljs-symbol, .hljs-bullet { color: var(--unresolved); }
+.hljs-comment, .hljs-quote, .hljs-meta { color: var(--muted); font-style: italic; }
+.hljs-title, .hljs-section, .hljs-name, .hljs-type { color: var(--ink); font-weight: 600; }
+.hljs-emphasis { font-style: italic; } .hljs-strong { font-weight: 700; }

@@ -1,0 +1,104 @@
+/* GTD plugin styles. Only design tokens (client/styles/tokens.css), never raw colours. */
+.gtd { font-family: var(--font-ui); color: var(--ink); font-size: 13.5px; line-height: 1.5; outline: none; }
+.gtd-dash, .gtd-process, .gtd-review { max-width: 760px; margin: 0 auto; padding: 20px 16px 48px; }
+.gtd-head { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; }
+.gtd-title { margin: 0; font-size: 20px; font-weight: 600; }
+.gtd-spacer { flex: 1; }
+.gtd-label, .gtd-sublabel {
+  font-family: var(--font-mono); font-size: 10.5px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted);
+  font-weight: 400; margin: 0;
+}
+.gtd-sublabel { margin: 10px 0 2px; }
+.gtd-phase { margin: 26px 0 8px; padding-bottom: 4px; border-bottom: 1px solid var(--rule); }
+.gtd-count { margin-left: 8px; color: var(--ink-2); }
+.gtd-section { margin: 0 0 22px; }
+.gtd-section > .gtd-label { padding-bottom: 5px; border-bottom: 1px solid var(--rule); margin-bottom: 6px; }
+.gtd-empty { color: var(--muted); margin: 6px 0; }
+.gtd-hint { color: var(--muted); font-size: 12px; margin: 2px 0; }
+
+.gtd-btn, .gtd-filter, .gtd-choice {
+  font: inherit; font-size: 12.5px; color: var(--ink); background: var(--bg-2); border: 1px solid var(--rule);
+  border-radius: var(--radius); padding: 4px 10px; cursor: pointer;
+}
+.gtd-btn:hover, .gtd-filter:hover, .gtd-choice:hover { background: var(--bg-3); }
+.gtd-btn:focus-visible, .gtd-filter:focus-visible, .gtd-choice:focus-visible, .gtd-input:focus-visible, .gtd-text:focus-visible,
+.gtd-select:focus-visible, .gtd-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.gtd-btn-primary, .gtd-choice-main, .gtd-filter.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.gtd-btn-primary:hover, .gtd-choice-main:hover, .gtd-filter.on:hover { background: var(--accent); filter: brightness(.95); }
+.gtd-btn:disabled { opacity: .5; cursor: default; }
+.gtd-link { font: inherit; font-size: 12px; background: none; border: 0; color: var(--link); cursor: pointer; padding: 0 4px; }
+.gtd-link:hover { color: var(--accent); }
+
+.gtd-input, .gtd-select {
+  font: inherit; color: var(--ink); background: var(--bg-2); border: 1px solid var(--rule); border-radius: var(--radius);
+  padding: 5px 8px; width: 100%; box-sizing: border-box;
+}
+.gtd-input-narrow { max-width: 240px; }
+.gtd-select { width: auto; }
+.gtd-textarea { resize: vertical; font-family: inherit; }
+.gtd-inline { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.gtd-field { display: block; margin: 12px 0; }
+.gtd-field > .gtd-label { display: block; margin-bottom: 4px; }
+
+/* inbox card */
+.gtd-inbox { display: flex; align-items: baseline; gap: 10px; padding: 8px 0 10px; }
+.gtd-big { font-size: 34px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
+.gtd-big-sm { font-size: 22px; }
+.gtd-zero .gtd-big, .gtd-step-zero .gtd-big { color: var(--muted); }
+.gtd-inbox-label { color: var(--ink-2); }
+
+/* task rows */
+.gtd-row { display: flex; align-items: baseline; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--rule); }
+.gtd-row:last-child { border-bottom: 0; }
+.gtd-row-done .gtd-text { text-decoration: line-through; color: var(--muted); }
+.gtd-check { margin: 0; flex: none; accent-color: var(--accent); align-self: center; }
+.gtd-text { flex: 1 1 auto; text-align: left; font: inherit; color: var(--ink); background: none; border: 0; padding: 0; cursor: pointer; min-width: 0; }
+.gtd-text:hover { color: var(--accent); }
+.gtd-meta { display: inline-flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; flex: none; }
+.gtd-chip {
+  font-family: var(--font-mono); font-size: 10.5px; color: var(--ink-2); border: 1px solid var(--rule);
+  border-radius: var(--radius); padding: 0 5px; background: none; white-space: nowrap;
+}
+button.gtd-chip { cursor: pointer; }
+button.gtd-chip:hover { color: var(--accent); border-color: var(--accent); }
+.gtd-chip-ctx { color: var(--link); }
+.gtd-chip-late { color: var(--accent); border-color: var(--accent); }
+.gtd-chip-today { background: var(--hl); border-color: var(--accent); color: var(--ink); }
+.gtd-chips { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0 8px; }
+.gtd-filter { font-family: var(--font-mono); font-size: 11px; padding: 2px 8px; display: inline-flex; gap: 6px; align-items: center; }
+.gtd-group { margin-bottom: 4px; }
+
+/* projects */
+.gtd-stalled { background: var(--hl); border-left: 2px solid var(--accent); padding-left: 8px; }
+.gtd-project-block { margin-bottom: 6px; }
+.gtd-project-block .gtd-add-action { margin: 2px 0 8px; }
+.gtd-project-block .gtd-add-action .gtd-input { flex: 1; min-width: 160px; }
+.gtd-stalled-note { color: var(--accent); }
+
+/* processing */
+.gtd-card { border: 1px solid var(--rule); border-radius: var(--radius); background: var(--bg-2); padding: 18px 20px; margin-top: 8px; }
+.gtd-item { font-size: 20px; line-height: 1.35; margin: 0 0 16px; }
+.gtd-question { margin: 0 0 10px; color: var(--ink-2); }
+.gtd-choices { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.gtd-choice { display: inline-flex; gap: 10px; align-items: center; font-size: 13.5px; padding: 6px 12px; background: var(--bg); }
+.gtd-kbd {
+  font-family: var(--font-mono); font-size: 10.5px; border: 1px solid var(--rule); border-radius: var(--radius);
+  padding: 0 5px; min-width: 14px; text-align: center; color: inherit; background: var(--bg-2);
+}
+.gtd-choice-main .gtd-kbd, .gtd-btn-primary .gtd-kbd, .gtd-filter.on .gtd-kbd { background: none; border-color: currentColor; }
+.gtd-actions { display: flex; gap: 8px; align-items: center; margin-top: 16px; }
+.gtd-zero-msg { text-align: center; padding: 20px 0 4px; color: var(--ink-2); }
+
+/* review */
+.gtd-step { border: 1px solid var(--rule); border-radius: var(--radius); padding: 10px 12px; margin: 0 0 8px; }
+.gtd-step-head { display: flex; gap: 10px; align-items: flex-start; }
+.gtd-step-head .gtd-check { margin-top: 4px; align-self: flex-start; }
+.gtd-step-title { font-weight: 600; }
+.gtd-step-ok { opacity: .65; }
+.gtd-step > :not(.gtd-step-head) { margin-top: 8px; }
+.gtd-dumped { margin: 6px 0 0; padding-left: 18px; color: var(--ink-2); }
+
+/* embeds and panel */
+.gtd-embed { border: 1px solid var(--rule); border-radius: var(--radius); padding: 8px 12px; margin: 8px 0; background: var(--bg-2); }
+.gtd-panel { padding: 10px 12px; }
+.gtd-panel .gtd-row { flex-wrap: wrap; }

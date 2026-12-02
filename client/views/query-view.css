@@ -1,0 +1,50 @@
+.cq { margin: 12px 0; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--bg); color: var(--ink); font: 13.5px/1.5 var(--font-ui); overflow: hidden; }
+.cq-meta { display: flex; gap: 10px; align-items: center; padding: 5px 10px; border-bottom: 1px solid var(--rule); font: 10.5px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.cq-meta .cq-sp { flex: 1; }
+.cq-body { overflow-x: auto; }
+.cq-error { padding: 10px 12px; color: var(--accent); font: 12.5px var(--font-mono); border-left: 2px solid var(--accent); margin: 8px; background: var(--bg-2); white-space: pre-wrap; }
+.cq-error b { display: block; font: 10.5px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; margin-bottom: 2px; }
+.cq-empty { padding: 14px 12px; color: var(--muted); font-size: 12.5px; }
+.cq a.cq-link { color: var(--link); text-decoration: none; cursor: pointer; }
+.cq a.cq-link:hover { color: var(--accent); text-decoration: underline; }
+.cq a.cq-link.cq-unresolved { color: var(--unresolved); text-decoration: underline dashed; }
+.cq-null { color: var(--muted); }
+.cq-chip { display: inline-block; padding: 0 6px; margin: 0 3px 0 0; border: 1px solid var(--rule); border-radius: var(--radius); font-size: 12px; color: var(--ink-2); }
+
+.cq table { width: 100%; border-collapse: collapse; }
+.cq th { text-align: left; font: 500 10.5px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); padding: 6px 10px; border-bottom: 1px solid var(--rule); cursor: pointer; user-select: none; white-space: nowrap; }
+.cq th:hover { color: var(--ink); }
+.cq th[aria-sort="ascending"]::after { content: " ▲"; color: var(--accent); }
+.cq th[aria-sort="descending"]::after { content: " ▼"; color: var(--accent); }
+.cq td { padding: 5px 10px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+.cq tr:last-child td { border-bottom: none; }
+.cq tbody tr:hover td { background: var(--bg-2); }
+.cq td.cq-group { background: var(--bg-2); font: 10.5px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-2); padding: 4px 10px; }
+
+.cq-list { margin: 0; padding: 8px 14px 8px 30px; }
+.cq-list li { padding: 1px 0; }
+.cq-list .cq-sub { color: var(--muted); font-size: 12px; margin-left: 8px; }
+.cq-grouphead { padding: 8px 12px 2px; font: 10.5px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+
+.cq-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; padding: 10px; }
+.cq-card { border: 1px solid var(--rule); border-radius: var(--radius); padding: 10px 12px; background: var(--bg); display: flex; flex-direction: column; gap: 4px; min-height: 80px; }
+.cq-card:hover { border-color: var(--ink-2); }
+.cq-card-title { font-weight: 600; }
+.cq-card-text { color: var(--ink-2); font-size: 12.5px; flex: 1; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+.cq-card-props { font-size: 11.5px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 2px 10px; }
+.cq-card-props b { font: 500 10px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; margin-right: 4px; }
+
+.cq-board { display: flex; gap: 10px; padding: 10px; overflow-x: auto; align-items: flex-start; }
+.cq-col { flex: 0 0 240px; background: var(--bg-2); border-radius: var(--radius); border: 1px solid var(--rule); min-height: 80px; display: flex; flex-direction: column; }
+.cq-col.cq-over { border-color: var(--accent); background: var(--hl); }
+.cq-col-head { padding: 6px 10px; font: 500 10.5px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-2); border-bottom: 1px solid var(--rule); display: flex; justify-content: space-between; }
+.cq-col-head span:last-child { color: var(--muted); }
+.cq-col-body { padding: 6px; display: flex; flex-direction: column; gap: 6px; min-height: 40px; }
+.cq-col .cq-card { cursor: grab; min-height: 0; }
+.cq-col .cq-card.cq-dragging { opacity: .4; }
+
+.cq-tasks { padding: 4px 12px 8px; }
+.cq-task-group { margin-top: 8px; }
+.cq-task { display: flex; gap: 8px; align-items: baseline; padding: 2px 0; }
+.cq-task input { accent-color: var(--accent); margin: 0; flex: none; transform: translateY(2px); }
+.cq-task.cq-done .cq-task-text { color: var(--muted); text-decoration: line-through; }

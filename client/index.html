@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Starbloom</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23f4f1ea'/%3E%3Cellipse cx='16' cy='25' rx='10' ry='3.5' fill='%231d1d1b'/%3E%3Cellipse cx='16' cy='18' rx='7' ry='3' fill='%231d1d1b'/%3E%3Cellipse cx='16' cy='12' rx='4.5' ry='2.6' fill='%23e8462a'/%3E%3C/svg%3E" />
+    <script>
+      // Apply the stored theme before first paint to avoid a flash.
+      try {
+        var t = localStorage.getItem("starbloom.theme");
+        if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
+        if (localStorage.getItem("starbloom.font") === "serif") document.documentElement.dataset.font = "serif";
+      } catch (e) {}
+    </script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <div id="toasts" aria-live="polite"></div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
