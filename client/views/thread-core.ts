@@ -352,3 +352,42 @@ export function buildMerged(name: string, parts: { title: string; content: strin
   });
   return `# ${name}\n\n${sections.join("\n")}`;
 }
+
+// ---- dated entries (day markers inside notes) ----
+
+export interface EntryLike { path: string; date: string; startLine: number; endLine: number; heading: string }
+
+/** Order used to walk entries: by date, then path, then position in the note. */
+export const compareEntries = (a: EntryLike, b: EntryLike) => a.date.localeCompare(b.date) || a.path.localeCompare(b.path) || a.startLine - b.startLine;
+
+/** Group entries by calendar day, days ordered asc or desc; within a day entries keep the (path, line) order. */
+export function groupDays<T extends EntryLike>(entries: T[], order: "asc" | "desc"): { date: string; parts: T[] }[] {
+  const by = new Map<string, T[]>();
+  for (const e of [...entries].sort(compareEntries)) { const a = by.get(e.date); if (a) a.push(e); else by.set(e.date, [e]); }
+  const days = [...by].map(([date, parts]) => ({ date, parts }));
+  return order === "desc" ? days.reverse() : days;
+}
+
+/** The entry of `path` containing 0-based `line` (the innermost start wins when ranges touch), or null. */
+export function entryAt<T extends EntryLike>(entries: T[], path: string, line: number): T | null {
+  let best: T | null = null;
+  for (const e of entries) if (e.path === path && line >= e.startLine && line < e.endLine && (!best || e.startLine > best.startLine)) best = e;
+  return best;
+}
+
+/** The previous/next entry of `cur` in date order across all notes. */
+export function adjacentEntry<T extends EntryLike>(entries: T[], cur: T, dir: 1 | -1): T | null {
+  const s = [...entries].sort(compareEntries);
+  const i = s.findIndex((e) => e.path === cur.path && e.startLine === cur.startLine);
+  return i < 0 ? null : s[i + dir] ?? null;
+}
+
+/** Previous/next calendar day that has entries, relative to a date. */
+export function adjacentDay(entries: EntryLike[], date: string, dir: 1 | -1): string | null {
+  const days = [...new Set(entries.map((e) => e.date))].sort();
+  const c = dir === 1 ? days.find((d) => d > date) : [...days].reverse().find((d) => d < date);
+  return c ?? null;
+}
+
+/** A flat vault: the folder is the vault root and it holds so many notes that "n of m in (vault root)" says nothing. */
+export const isFlatVault = (folder: string, notesInFolder: number) => folder === "" && notesInFolder > 200;

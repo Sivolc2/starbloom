@@ -53,3 +53,7 @@
 .ct-month-undated { color: var(--accent); border-bottom-color: var(--accent); }
 .ct-summary { flex: none; margin: 0; max-height: 30%; overflow-y: auto; }
 .ct-btn[disabled] { opacity: .5; cursor: not-allowed; }
+.ct-panel .ct-nav { display: flex; gap: 6px; margin: 0 0 8px; }
+.ct-panel .ct-nav .ct-btn { margin-top: 0; flex: 1; }
+.ct-panel .ct-entries { max-height: 220px; overflow-y: auto; margin-bottom: 10px; border-left: 1px solid var(--rule); padding-left: 8px; }
+.ct-panel .ct-entries a { font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

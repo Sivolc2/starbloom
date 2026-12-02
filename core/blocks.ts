@@ -216,16 +216,192 @@ function scan(lines: string[], first: number): Raw[] {
       continue;
     }
 
-    // paragraph
+    // paragraph; a line that is only a day marker stands alone
     let j = i + 1;
-    while (j < n && !isBlank(lines[j]) && !startsBlock(j)) j++;
+    if (!isMarkerLine(line)) while (j < n && !isBlank(lines[j]) && !startsBlock(j) && !isMarkerLine(lines[j])) j++;
     out.push({ type: "paragraph", start: i, end: j, headings: trail() });
     i = j;
   }
   return out;
 }
 
-export function splitBlocks(path: string, src: string, meta?: NoteMeta): Block[] {
+
+// ---- day markers: dated entries inside long running notes ----
+
+/** Order of numeric day markers like 11/22: US month/day first. Flip to "dmy" for day/month. */
+export const NUMERIC_DATE_ORDER: "mdy" | "dmy" = "mdy";
+
+export interface DateContext {
+  /** File modification time in ms; the last resort for the year of a marker that carries none. */
+  mtime?: number;
+}
+
+export interface NoteEntry {
+  date: string; // ISO YYYY-MM-DD
+  startLine: number; // the marker line
+  endLine: number; // exclusive, trailing blank lines trimmed
+  heading: string; // the marker as written (markup stripped)
+}
+
+const MONTH_NAMES = "january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec";
+const WEEKDAYS = "monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tues|tue|wed|thurs|thur|thu|fri|sat|sun";
+const monthNumber = (name: string): number => {
+  const k = name.toLowerCase().slice(0, 3);
+  return MONTHS.findIndex((m) => m.startsWith(k)) + 1;
+};
+const ORD = "(?:st|nd|rd|th)?";
+const LEAD_WD = `(?:(?:${WEEKDAYS})\\.?,?\\s+)?`;
+const TRAIL_WD = `(?:\\s*[,(\\-–—]?\\s*(?:${WEEKDAYS})\\.?\\)?)?`;
+const MD_RE = new RegExp(`^${LEAD_WD}(${MONTH_NAMES})\\.?\\s+(\\d{1,2})${ORD}(?:\\s*,?\\s*(\\d{4}))?${TRAIL_WD}$`, "i");
+const DM_RE = new RegExp(`^${LEAD_WD}(\\d{1,2})${ORD}\\s+(?:of\\s+)?(${MONTH_NAMES})\\.?(?:\\s*,?\\s*(\\d{4}))?${TRAIL_WD}$`, "i");
+const ISO_RE = new RegExp(`^${LEAD_WD}(\\d{4})-(\\d{1,2})-(\\d{1,2})${TRAIL_WD}$`, "i");
+const NUM_RE = new RegExp(`^${LEAD_WD}(\\d{1,2})/(\\d{1,2})(?:/(\\d{2}|\\d{4}))?${TRAIL_WD}$`, "i");
+
+interface ParsedDate { month: number; day: number; year?: number }
+
+function validMd(y: number, m: number, d: number): boolean {
+  if (m < 1 || m > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCMonth() === m - 1;
+}
+
+/** A line that is only a day marker (not a heading, list item or quote), so a paragraph never runs across it. */
+function isMarkerLine(line: string): boolean {
+  if (line.length > 70 || indentOf(line) > 3 || !/\d/.test(line) || /^[ \t]*(?:[>|#\-+]|\d+[.)][ \t])/.test(line)) return false;
+  return parseDayMarker(line, false) !== null;
+}
+
+/** Strip markdown emphasis, wikilink brackets and a trailing `:`/`-` separator. */
+function cleanMarker(text: string): string {
+  let t = text.trim().replace(/\r$/, "");
+  t = t.replace(/\[\[([^\]|]*\|)?([^\]]*)\]\]/g, "$2");
+  t = t.replace(/(\*\*|__|\*|_|`)/g, "");
+  t = t.replace(/\s+/g, " ").trim();
+  t = t.replace(/\s*[:\-–—.]+$/, "").trim();
+  return t;
+}
+
+function matchDate(t: string): ParsedDate | null {
+  let m: RegExpExecArray | null;
+  if ((m = ISO_RE.exec(t))) { const y = +m[1], mo = +m[2], d = +m[3]; return validMd(y, mo, d) ? { year: y, month: mo, day: d } : null; }
+  if ((m = MD_RE.exec(t))) { const mo = monthNumber(m[1]), d = +m[2], y = m[3] ? +m[3] : undefined; return validMd(y ?? 2000, mo, d) ? { month: mo, day: d, year: y } : null; }
+  if ((m = DM_RE.exec(t))) { const mo = monthNumber(m[2]), d = +m[1], y = m[3] ? +m[3] : undefined; return validMd(y ?? 2000, mo, d) ? { month: mo, day: d, year: y } : null; }
+  if ((m = NUM_RE.exec(t))) {
+    const a = +m[1], b = +m[2];
+    const [mo, d] = NUMERIC_DATE_ORDER === "mdy" ? [a, b] : [b, a];
+    let y: number | undefined;
+    if (m[3]) y = m[3].length === 2 ? 2000 + +m[3] : +m[3];
+    return validMd(y ?? 2000, mo, d) ? { month: mo, day: d, year: y } : null;
+  }
+  return null;
+}
+
+/** A leading date in a heading followed by a title ("Nov 22 - Quiet day", "2026-11-22 Sunday"). Headings only. */
+const HEAD_PREFIXES: RegExp[] = [
+  new RegExp(`^(${LEAD_WD}(?:${MONTH_NAMES})\\.?\\s+\\d{1,2}${ORD}(?:,?\\s+\\d{4})?)\\s*[:\\-–—|]\\s+\\S`, "i"),
+  new RegExp(`^(${LEAD_WD}\\d{1,2}${ORD}\\s+(?:${MONTH_NAMES})\\.?(?:,?\\s+\\d{4})?)\\s*[:\\-–—|]\\s+\\S`, "i"),
+  new RegExp(`^(${LEAD_WD}\\d{4}-\\d{1,2}-\\d{1,2})(?=\\s*[:\\-–—|]\\s+\\S|\\s+\\S)`, "i"),
+  new RegExp(`^(${LEAD_WD}\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?)\\s*[:\\-–—|]\\s+\\S`, "i"),
+];
+
+/** Parse a heading's or standalone line's text as a day marker (month/day, maybe a year). */
+export function parseDayMarker(text: string, isHeading = false): ParsedDate | null {
+  const t = cleanMarker(text);
+  if (!t || t.length > 60) return null;
+  const whole = matchDate(t);
+  if (whole) return whole;
+  if (isHeading) {
+    for (const re of HEAD_PREFIXES) {
+      const m = re.exec(t);
+      if (m) { const d = matchDate(m[1].trim()); if (d) return d; }
+    }
+  }
+  return null;
+}
+
+interface Marker { line: number; level: number; heading: string; date?: string; end: number; parsed: ParsedDate }
+
+function fileYear(path: string): number | undefined {
+  const m = /(?:^|[^\d])((?:19|20)\d{2})(?!\d)/.exec(basename(path));
+  return m ? +m[1] : undefined;
+}
+function yearOfIso(v: string | undefined): number | undefined {
+  const m = v ? /^(\d{4})/.exec(v) : null;
+  return m ? +m[1] : undefined;
+}
+
+/** Find day markers in a note body and resolve each one's date. Pure; skips frontmatter and code fences. */
+function findMarkers(path: string, lines: string[], first: number, fmDate: string | undefined, ctx?: DateContext): Marker[] {
+  const raw: { line: number; level: number; endLevel: number; heading: string; parsed: ParsedDate; isHeading: boolean }[] = [];
+  const breaks: { line: number; level: number }[] = [];
+  let fence: { ch: string; len: number } | null = null;
+  let enclosing = 0;
+  for (let i = first; i < lines.length; i++) {
+    const line = lines[i];
+    if (fence) {
+      const m = /^ {0,3}(`{3,}|~{3,})[ \t]*\r?$/.exec(line);
+      if (m && m[1][0] === fence.ch && m[1].length >= fence.len) fence = null;
+      continue;
+    }
+    const f = FENCE_RE.exec(line);
+    if (f) { fence = { ch: f[1][0], len: f[1].length }; continue; }
+    const h = HEADING_RE.exec(line);
+    if (h) {
+      const level = h[1].length;
+      const text = h[2].replace(/(?:^|\s)\^[A-Za-z0-9-]+$/, "").trim();
+      const parsed = parseDayMarker(text, true);
+      if (parsed) raw.push({ line: i, level, endLevel: level, heading: cleanMarker(text), parsed, isHeading: true });
+      else { breaks.push({ line: i, level }); enclosing = level; }
+      continue;
+    }
+    if (isBlank(line)) continue;
+    if (!isMarkerLine(line)) continue;
+    const parsed = parseDayMarker(line, false);
+    if (parsed) raw.push({ line: i, level: enclosing + 0.5, endLevel: enclosing, heading: cleanMarker(line), parsed, isHeading: false });
+  }
+
+  const fy = fileYear(path);
+  const fmY = yearOfIso(fmDate);
+  const mt = ctx?.mtime;
+  const mtDay = mt !== undefined && Number.isFinite(mt) ? new Date(mt) : undefined;
+  let lastExplicit: number | undefined;
+  const out: Marker[] = [];
+  for (let k = 0; k < raw.length; k++) {
+    const r = raw[k];
+    let year = r.parsed.year ?? fy ?? fmY ?? lastExplicit;
+    if (year === undefined && mtDay) year = mtDay.getUTCFullYear();
+    // An inferred year never puts an entry after the file's last edit: roll back one year.
+    if (r.parsed.year === undefined && year !== undefined && mtDay && Date.UTC(year, r.parsed.month - 1, r.parsed.day) > mtDay.getTime() + 2 * 86400000) year--;
+    if (r.parsed.year !== undefined) lastExplicit = r.parsed.year;
+    // scope: until the next marker, or a non-date heading of the same or higher level
+    let end = lines.length;
+    if (k + 1 < raw.length) end = raw[k + 1].line;
+    for (const b of breaks) if (b.line > r.line && b.line < end && b.level <= r.endLevel) { end = b.line; break; }
+    const date = year !== undefined && validMd(year, r.parsed.month, r.parsed.day) ? mk(year, r.parsed.month, r.parsed.day) : undefined;
+    out.push({ line: r.line, level: r.level, heading: r.heading, date, end, parsed: r.parsed });
+  }
+  return out;
+}
+
+/** Dated entries of a note, in file order: each day marker through to the next marker or a non-date heading of the same or higher level. Markers without a resolvable year, and entries with no content under the marker, are left out. */
+export function noteEntries(path: string, src: string, ctx?: DateContext): NoteEntry[] {
+  const { bodyStart } = splitFrontmatter(src);
+  let first = 0;
+  for (let p = 0; p < bodyStart; p++) if (src.charCodeAt(p) === 10) first++;
+  const lines = src.split("\n");
+  const fmDate = frontmatterDate(readFrontmatter(src));
+  const out: NoteEntry[] = [];
+  for (const m of findMarkers(path, lines, first, fmDate, ctx)) {
+    if (!m.date) continue;
+    let end = m.end;
+    while (end > m.line + 1 && isBlank(lines[end - 1])) end--;
+    if (end <= m.line + 1) continue;
+    out.push({ date: m.date, startLine: m.line, endLine: end, heading: m.heading });
+  }
+  return out;
+}
+
+export function splitBlocks(path: string, src: string, meta?: NoteMeta, ctx?: DateContext): Block[] {
   const { bodyStart } = splitFrontmatter(src);
   let first = 0;
   for (let p = 0; p < bodyStart; p++) if (src.charCodeAt(p) === 10) first++;
@@ -248,6 +424,8 @@ export function splitBlocks(path: string, src: string, meta?: NoteMeta): Block[]
   const name = basename(path);
   const fileDate = /^\d{4}-\d{2}-\d{2}$/.test(name) ? parseDateFrom(name) : undefined;
 
+  const markers = fileDate ? [] : findMarkers(path, lines, first, fmDate, ctx).filter((m) => m.date);
+
   const seen = new Map<string, number>();
   const blocks: Block[] = [];
   for (const r of merged) {
@@ -263,7 +441,14 @@ export function splitBlocks(path: string, src: string, meta?: NoteMeta): Block[]
     seen.set(base, count);
     const id = count === 1 ? base : `${base}~${count}`;
 
-    let date = fileDate ?? fmDate;
+    let date = fileDate;
+    if (!date) {
+      // the last day marker at or above this block, if the block is still inside its scope
+      let lo = 0, hi = markers.length - 1, hit = -1;
+      while (lo <= hi) { const mid = (lo + hi) >> 1; if (markers[mid].line <= r.start) { hit = mid; lo = mid + 1; } else hi = mid - 1; }
+      if (hit >= 0 && r.start < markers[hit].end) date = markers[hit].date;
+    }
+    date ??= fmDate;
     if (!date) {
       for (let k = r.headings.length - 1; k >= 0 && !date; k--) date = parseDateFrom(r.headings[k]);
     }

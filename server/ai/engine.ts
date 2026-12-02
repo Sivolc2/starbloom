@@ -1,7 +1,7 @@
 // The AI/blocks engine: block extraction, TF-IDF / embedding spaces, clustering, related, retrieval,
 // classification and label edits. Routes (index.ts) are thin wrappers around this class.
 import type { Block, Cluster, RelatedHit } from "../../core/types.ts";
-import { splitBlocks, plainText, isContentBlock, addFieldToBlock, removeFieldFromBlock, validField, validValue } from "../../core/blocks.ts";
+import { splitBlocks, noteEntries, plainText, isContentBlock, addFieldToBlock, removeFieldFromBlock, validField, validValue } from "../../core/blocks.ts";
 import { parseSearch, matchesMeta, searchVault } from "../../core/search.ts";
 import type { AiHost } from "./host.ts";
 import { promises as fsp } from "node:fs";
@@ -88,6 +88,7 @@ export class AiEngine {
   labels: LabelStore;
   embCache: EmbeddingCache;
   private blockCache = new Map<string, { src: string; blocks: Block[] }>();
+  private entryCache = new Map<string, { src: string; mtime: number | undefined; list: ReturnType<AiEngine["entries"]> }>();
   private tokenCache = new Map<string, string[]>();
   private scopeCache = new Map<string, Set<string> | null>();
   private spaces: { version: number; tfidf?: Space; best?: Promise<Space> } = { version: -1 };
@@ -104,7 +105,7 @@ export class AiEngine {
   invalidate(path?: string) {
     this.version++;
     this.scopeCache.clear();
-    if (path) this.blockCache.delete(path); else this.blockCache.clear();
+    if (path) { this.blockCache.delete(path); this.entryCache.delete(path); } else { this.blockCache.clear(); this.entryCache.clear(); }
     if (this.tokenCache.size > 50000) this.tokenCache.clear();
   }
 
@@ -119,9 +120,46 @@ export class AiEngine {
     const hit = this.blockCache.get(path);
     if (hit && hit.src === src) return hit.blocks;
     const meta = this.host.index.notes.get(path);
-    const blocks = splitBlocks(path, src, meta);
+    const blocks = splitBlocks(path, src, meta, { mtime: meta?.mtime });
     this.blockCache.set(path, { src, blocks });
     return blocks;
+  }
+
+  /** Dated entries (day markers) of every note in scope, sorted by date then path and position. */
+  entries(query: string | undefined, limit = 5000): { path: string; date: string; startLine: number; endLine: number; heading: string; preview: string }[] {
+    const scope = this.scope(query);
+    const out: { path: string; date: string; startLine: number; endLine: number; heading: string; preview: string }[] = [];
+    for (const path of this.notePaths()) {
+      if (scope && !scope.has(path)) continue;
+      const src = this.host.content(path);
+      if (src === undefined) continue;
+      const hit = this.entryCache.get(path);
+      const mtime = this.host.index.notes.get(path)?.mtime;
+      let list = hit && hit.src === src && hit.mtime === mtime ? hit.list : undefined;
+      if (!list) {
+        const lines = src.split("\n");
+        list = noteEntries(path, src, { mtime }).map((e) => ({
+          path, date: e.date, startLine: e.startLine, endLine: e.endLine, heading: e.heading,
+          preview: plainText(lines.slice(e.startLine + 1, e.endLine).join("\n")).slice(0, 200),
+        }));
+        this.entryCache.set(path, { src, mtime, list });
+      }
+      out.push(...list);
+    }
+    // Plain words/phrases in the query narrow to entries whose own text has them (the note scope alone would keep every entry of a matching note).
+    const terms = parseSearch((query ?? "").trim()).clauses.map((c) => c.filter((a) => !a.neg && (a.kind === "word" || a.kind === "phrase")).map((a) => (a as { text: string }).text.toLowerCase())).filter((c) => c.length);
+    let list = out;
+    if (terms.length) {
+      const split = new Map<string, string[]>();
+      list = out.filter((e) => {
+        let all = split.get(e.path);
+        if (!all) split.set(e.path, (all = (this.host.content(e.path) ?? "").split("\n")));
+        const lines = all.slice(e.startLine, e.endLine).join("\n").toLowerCase();
+        return terms.some((c) => c.every((t) => lines.includes(t)));
+      });
+    }
+    list.sort((a, b) => a.date.localeCompare(b.date) || a.path.localeCompare(b.path) || a.startLine - b.startLine);
+    return list.slice(0, limit);
   }
 
   allBlocks(): Block[] {

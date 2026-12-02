@@ -148,3 +148,25 @@ test("planMerge: section headings, properties line, nested headings, tasks only 
   assert.ok(oa.content.endsWith("\nMerged into [[Week 48]]\n"));
   assert.equal(oa.tasks, 1);
 });
+
+test("entry helpers: group by day, entry at a line, adjacent entries and days, flat vault", () => {
+  const E = (path: string, date: string, startLine: number, endLine: number) => ({ path, date, startLine, endLine, heading: date });
+  const list = [E("b.md", "2026-11-22", 3, 9), E("a.md", "2026-11-22", 0, 4), E("a.md", "2026-11-25", 10, 14), E("a.md", "2026-11-22", 20, 25)];
+  const days = t.groupDays(list, "asc");
+  assert.deepEqual(days.map((d) => [d.date, d.parts.length]), [["2026-11-22", 3], ["2026-11-25", 1]]);
+  assert.deepEqual(days[0].parts.map((p) => p.path + p.startLine), ["a.md0", "a.md20", "b.md3"], "same day keeps separate entries in path/line order");
+  assert.equal(t.groupDays(list, "desc")[0].date, "2026-11-25");
+  assert.equal(t.entryAt(list, "a.md", 12)!.date, "2026-11-25");
+  assert.equal(t.entryAt(list, "a.md", 7), null);
+  assert.equal(t.entryAt(list, "a.md", 14), null, "endLine is exclusive");
+  const first = list[1];
+  assert.equal(t.adjacentEntry(list, first, -1), null);
+  assert.deepEqual(t.adjacentEntry(list, first, 1), list[3]);
+  assert.deepEqual(t.adjacentEntry(list, list[2], -1), list[0]);
+  assert.equal(t.adjacentDay(list, "2026-11-22", 1), "2026-11-25");
+  assert.equal(t.adjacentDay(list, "2026-11-22", -1), null);
+  assert.equal(t.adjacentDay(list, "2026-11-23", -1), "2026-11-22");
+  assert.ok(t.isFlatVault("", 2061));
+  assert.ok(!t.isFlatVault("", 40));
+  assert.ok(!t.isFlatVault("Daily", 2061));
+});

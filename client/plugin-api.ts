@@ -70,6 +70,8 @@ export interface StarbloomApp {
     openNote(path: string, opts?: OpenOptions): Promise<void>;
     openView(type: string, state?: Record<string, unknown>, opts?: OpenOptions): void;
     activePath(): string | null;
+    /** 0-based line of the cursor in the active note's editor, or null when no note editor is active. */
+    cursorLine(): number | null;
     /** Open or create today's daily note. */
     openDaily(date?: Date): Promise<void>;
     /** Resolve a link target from a note, then open it (creating the note if it does not exist). */

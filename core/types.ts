@@ -109,6 +109,9 @@ export interface Block {
   suggested?: { label: string; field: string; score: number; by: string }[];
 }
 
+/** A day-marked entry inside a note (see `noteEntries` in core/blocks.ts); lines are 0-based, endLine exclusive. */
+export interface DatedEntry { path: string; date: string; startLine: number; endLine: number; heading: string; preview: string }
+
 /** Kept for API compatibility: a Segment is a Block. */
 export type Segment = Block;
 

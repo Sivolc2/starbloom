@@ -1,20 +1,20 @@
 // Threads: read many notes as one continuous scroll. Notes mode, sections mode, tag/term threads,
 // timeline rail, j/k navigation, ```thread embeds, sequence commands, merge.
 import type { StarbloomApp, StarbloomPlugin, ViewHandle, Disposable } from "../plugin-api.ts";
-import type { IndexedNote } from "../../core/types.ts";
+import type { IndexedNote, DatedEntry } from "../../core/types.ts";
 import { VaultIndex } from "../../core/vault-index.ts";
 import { matchingPaths } from "./graph-filter.ts";
 import {
-  type DateInfo, dateOf, formatDateLong, monthLabel, weekKey, sortDated, sortThread, isUndated, UNDATED_LABEL, findSection, sectionCounts, sliceLines,
+  type DateInfo, dateOf, isoToMs, formatDateLong, monthLabel, weekKey, sortDated, sortThread, isUndated, UNDATED_LABEL, findSection, sectionCounts, sliceLines,
   paragraphsWithTag, paragraphsWithTerm, neighbours, parseKeyLines, stripFrontmatterText, stripFirstH1, slugTitle,
-  bodyRange, titleNames, planMerge,
+  bodyRange, titleNames, planMerge, groupDays, entryAt, adjacentEntry, adjacentDay, compareEntries, isFlatVault, isDateHeading,
 } from "./thread-core.ts";
 import { summariseButton } from "./ai-extra.ts";
 import "./thread.css";
 
 export interface ThreadState {
   query?: string; // undefined = the daily folder; "" = every note
-  mode?: "notes" | "sections";
+  mode?: "notes" | "sections" | "entries"; // entries: every dated entry (day marker) of every note, grouped by day
   section?: string;
   order?: "asc" | "desc";
   tag?: string; // tag name, or a search term
@@ -23,16 +23,31 @@ export interface ThreadState {
 
 interface Entry {
   key: string; path: string; title: string; date: DateInfo;
-  kind: "note" | "section" | "paras";
+  kind: "note" | "section" | "paras" | "day";
   mtime: number;
+  /** day mode: the dated entries (from any note) of this calendar day */
+  parts?: DatedEntry[];
+  /** changes when the entry's content ranges change, so live updates know to rebuild */
+  sig: string;
 }
 
 interface MountOpts { embedded?: boolean; sourcePath?: string }
 
-const scopeQuery = (s: ThreadState, app: StarbloomApp) => s.query ?? (app.config().dailyFolder ? `path:${app.config().dailyFolder}/` : "");
+const scopeQuery = (s: ThreadState, app: StarbloomApp) => s.query ?? (s.mode === "entries" ? "" : app.config().dailyFolder ? `path:${app.config().dailyFolder}/` : "");
+
+const partTitle = (app: StarbloomApp, path: string) => app.index.notes.get(path)?.title ?? path;
 
 async function collect(state: ThreadState, app: StarbloomApp): Promise<Entry[]> {
   const fmt = app.config().dailyFormat;
+  if (state.mode === "entries") {
+    const { entries: found } = await app.api.ai.entries(scopeQuery(state, app));
+    let days = groupDays(found, state.order ?? "asc").map((d): Entry => ({
+      key: d.date, path: d.parts[0].path, title: d.date, date: { iso: d.date, ms: isoToMs(d.date), source: "filename" }, kind: "day", mtime: 0,
+      parts: d.parts, sig: d.date + "|" + d.parts.map((p) => `${p.path}:${p.startLine}-${p.endLine}`).join(","),
+    }));
+    if (state.limit && state.limit > 0) days = days.slice(0, state.limit);
+    return days;
+  }
   const paths = matchingPaths(scopeQuery(state, app), app.index);
   let notes = [...paths].map((p) => app.index.notes.get(p)).filter((n): n is IndexedNote => !!n);
   const tag = state.tag?.trim().replace(/^#/, "") ?? "";
@@ -50,7 +65,7 @@ async function collect(state: ThreadState, app: StarbloomApp): Promise<Entry[]> 
     kind = "section";
     notes = notes.filter((n) => !!findSection(n.headings, state.section!, Infinity));
   }
-  let entries: Entry[] = notes.map((n) => ({ key: n.path, path: n.path, title: n.title, date: dateOf(n, fmt), kind, mtime: n.mtime }));
+  let entries: Entry[] = notes.map((n) => ({ key: n.path, path: n.path, title: n.title, date: dateOf(n, fmt), kind, mtime: n.mtime, sig: n.path }));
   entries = sortThread(entries, state.order ?? "asc");
   if (state.limit && state.limit > 0) entries = entries.slice(0, state.limit);
   return entries;
@@ -63,6 +78,7 @@ const noteBody = (e: { path: string; title: string; date: DateInfo }, content: s
   bodyRange(content, titleNames(e.path, e.title, isUndated(e.date) ? "" : e.date.iso));
 
 function describe(state: ThreadState, app: StarbloomApp): string {
+  if (state.mode === "entries") return state.query ? `Journal entries: ${state.query}` : "Journal entries (all notes)";
   if (state.tag) return `#${state.tag.replace(/^#/, "")}`;
   if (state.mode === "sections" && state.section) return `Section: ${state.section}`;
   const q = scopeQuery(state, app);
@@ -121,11 +137,13 @@ export function mountThread(host: HTMLElement, initial: ThreadState, app: Starbl
   function buildBar() {
     bar.textContent = "";
     const title = document.createElement("span"); title.className = "ct-title"; title.textContent = describe(state, app);
-    const count = document.createElement("span"); count.textContent = `${entries.length} ${state.tag ? "notes" : "entries"}`;
+    const count = document.createElement("span"); count.textContent = state.mode === "entries"
+      ? `${entries.length} days · ${entries.reduce((n, e) => n + (e.parts?.length ?? 0), 0)} entries`
+      : `${entries.length} ${state.tag ? "notes" : "entries"}`;
     bar.append(title, count);
     const sp = document.createElement("span"); sp.className = "ct-sp"; bar.appendChild(sp);
     if (opts.embedded) return;
-    const q = document.createElement("input"); q.placeholder = "scope: path:Daily/ tag:work"; q.value = scopeQuery(state, app);
+    const q = document.createElement("input"); q.placeholder = state.mode === "entries" ? "narrow: a word, path:Journal tag:work" : "scope: path:Daily/ tag:work"; q.value = scopeQuery(state, app);
     let t = 0;
     q.addEventListener("input", () => { clearTimeout(t); t = window.setTimeout(() => { state = { ...state, query: q.value }; void rebuild(); }, 300); });
     q.addEventListener("keydown", (e) => e.stopPropagation());
@@ -135,7 +153,7 @@ export function mountThread(host: HTMLElement, initial: ThreadState, app: Starbl
     const top = btn("Top", () => goto(0));
     const merge = btn("Merge…", () => void mergeNotes(app, entries.map((e) => ({ path: e.path, title: e.title, date: e.date }))));
     merge.title = "Merge every note in this thread into one note (you get a preview first)";
-    merge.disabled = state.mode === "sections" || !!state.tag || entries.length < 2;
+    merge.disabled = state.mode === "sections" || state.mode === "entries" || !!state.tag || entries.length < 2;
     bar.append(q, ...(clear ? [clear] : []), ord, top, end, merge);
     if (!summaryBtn) summaryBtn = summariseButton(app, "ct-btn", async () => ({ query: summaryQuery() }), summary);
     bar.append(summaryBtn);
@@ -165,7 +183,7 @@ export function mountThread(host: HTMLElement, initial: ThreadState, app: Starbl
     buildBar();
     if (!entries.length) {
       const d = document.createElement("div"); d.className = "ct-empty";
-      d.textContent = state.tag ? `Nothing found for ${state.tag}.` : state.section ? `No notes have a "${state.section}" section.` : "No notes match this thread.";
+      d.textContent = state.mode === "entries" ? "No dated entries found. A heading or a line that is only a date (Nov 22, 2026-11-22, 11/22) starts an entry." : state.tag ? `Nothing found for ${state.tag}.` : state.section ? `No notes have a "${state.section}" section.` : "No notes match this thread.";
       col.appendChild(d); return;
     }
     io = new IntersectionObserver((list) => {
@@ -189,6 +207,10 @@ export function mountThread(host: HTMLElement, initial: ThreadState, app: Starbl
       note.textContent = undated ? UNDATED_LABEL : e.title;
       note.title = "Open " + e.path;
       note.addEventListener("click", (ev) => void app.workspace.openNote(e.path, ev.metaKey || ev.ctrlKey ? { split: true } : undefined));
+      if (e.kind === "day") {
+        const n = e.parts!.length;
+        note.textContent = `${n} ${n === 1 ? "entry" : "entries"}`; note.title = ""; note.disabled = true; note.style.cursor = "default";
+      }
       const sp = document.createElement("span"); sp.className = "ct-sp";
       const done = btn("Done", () => void endEdit(i)); done.classList.add("ct-edit-done");
       head.append(date, note, sp, done);
@@ -241,9 +263,10 @@ export function mountThread(host: HTMLElement, initial: ThreadState, app: Starbl
     const e = entries[i], body = bodies[i];
     if (!e || !body || editing.has(i)) return;
     const prev = rendered.get(i);
-    if (prev && !force && prev.mtime === (app.index.notes.get(e.path)?.mtime ?? 0)) return;
+    const mtimeNow = () => (e.parts ? e.parts.reduce((n, p) => n + (app.index.notes.get(p.path)?.mtime ?? 0), 0) : app.index.notes.get(e.path)?.mtime ?? 0);
+    if (prev && !force && prev.mtime === mtimeNow()) return;
     const myGen = gen;
-    const mtime = app.index.notes.get(e.path)?.mtime ?? 0;
+    const mtime = mtimeNow();
     try {
       const content = await read(e.path);
       if (myGen !== gen || destroyed || editing.has(i)) return;
@@ -256,6 +279,23 @@ export function mountThread(host: HTMLElement, initial: ThreadState, app: Starbl
         const text = content.split("\n").slice(from, to).join("\n");
         if (text.trim()) disposables.push(await app.ui.renderMarkdown(text, body, e.path));
         else { const em = document.createElement("div"); em.className = "ct-hint"; em.textContent = "(empty — click to write)"; body.appendChild(em); }
+      } else if (e.kind === "day") {
+        for (const p of e.parts!) {
+          const text = (await read(p.path)).split("\n").slice(p.startLine + 1, p.endLine).join("\n");
+          if (myGen !== gen || destroyed || editing.has(i)) return;
+          const wrap = document.createElement("div"); wrap.className = "ct-para";
+          const inner = document.createElement("div");
+          const where = document.createElement("a"); where.className = "ct-where"; where.href = "#";
+          where.textContent = partTitle(app, p.path);
+          where.title = `Open ${p.path} at line ${p.startLine + 1}`;
+          where.addEventListener("click", (ev) => { ev.preventDefault(); ev.stopPropagation(); void app.workspace.openNote(p.path, { line: p.startLine, ...(ev.metaKey || ev.ctrlKey ? { split: true } : {}) }); });
+          wrap.append(inner, where); body.appendChild(wrap);
+          wrap.addEventListener("click", (ev) => {
+            if ((ev.target as HTMLElement).closest("a, button, .cm-editor") || window.getSelection()?.toString()) return;
+            ev.stopPropagation(); void startEdit(i, p.startLine + 1, p.endLine, wrap);
+          });
+          disposables.push(await app.ui.renderMarkdown(text, inner, p.path));
+        }
       } else if (e.kind === "section") {
         const lines = content.split("\n");
         const sec = findSection(note?.headings ?? [], state.section ?? "", lines.length);
@@ -320,8 +360,15 @@ export function mountThread(host: HTMLElement, initial: ThreadState, app: Starbl
     if (!d) return;
     editing.delete(i); d.destroy?.();
     els[i]?.classList.remove("ct-editing");
-    cache.delete(entries[i].path);
-    await renderEntry(i, true);
+    const e = entries[i];
+    if (e.parts) {
+      // line ranges may have moved while typing: re-ask the server, keep this day in view
+      for (const p of e.parts) cache.delete(p.path);
+      void rebuild(e.key);
+    } else {
+      cache.delete(e.path);
+      await renderEntry(i, true);
+    }
     root.focus({ preventScroll: true });
   }
 
@@ -367,8 +414,11 @@ export function mountThread(host: HTMLElement, initial: ThreadState, app: Starbl
       if (ev.type === "upsert" || ev.type === "delete") cache.delete(ev.path);
       const next = await collect(state, app).catch(() => null);
       if (!next || destroyed) return;
-      const sig = (a: Entry[]) => a.map((e) => e.key).join("|");
-      if (sig(next) !== sig(entries) || ev.type === "reload" || ev.type === "config") { void rebuild(entries[current]?.key); return; }
+      const sig = (a: Entry[]) => a.map((e) => e.sig).join("|");
+      if (sig(next) !== sig(entries) || ev.type === "reload" || ev.type === "config") {
+        if (state.mode === "entries" && editing.size) return; // never tear down a live editor; endEdit rebuilds
+        void rebuild(entries[current]?.key); return;
+      }
       entries.forEach((e, i) => { if (rendered.has(i)) void renderEntry(i); });
     }, 300);
   });
@@ -384,6 +434,18 @@ export function mountThread(host: HTMLElement, initial: ThreadState, app: Starbl
     destroy() { destroyed = true; off(); clearTimeout(timer); teardownEntries(); root.remove(); },
   };
 }
+
+// ---- dated entries of the whole vault (for the panel and Alt-[ / Alt-]) ----
+const entryCache = new Map<StarbloomApp, Promise<DatedEntry[]>>();
+function entries(app: StarbloomApp): Promise<DatedEntry[]> {
+  let p = entryCache.get(app);
+  if (!p) {
+    p = app.api.ai.entries("").then((r) => r.entries).catch(() => { entryCache.delete(app); return [] as DatedEntry[]; });
+    entryCache.set(app, p);
+  }
+  return p;
+}
+const formatDateShort = (iso: string) => `${monthLabel(iso).slice(0, 3)} ${+iso.slice(8)}, ${iso.slice(0, 4)}`;
 
 // ---- sequence helpers for commands and the panel ----
 function sequenceFor(app: StarbloomApp, path: string): IndexedNote[] {
@@ -496,9 +558,23 @@ export const threadPlugin: StarbloomPlugin = {
         if (s) open({ mode: "sections", section: s.name, order: "asc", query: "" });
       },
     });
+    app.onChange(() => { entryCache.delete(app); });
+    app.registerCommand({ id: "thread:entries", name: "Open thread: journal entries (all notes)", run: () => open({ mode: "entries", query: "", order: "desc" }) });
     const step = (dir: 1 | -1) => async (a: StarbloomApp) => {
       const p = a.workspace.activePath();
       if (!p) return;
+      // Cursor inside a dated entry: walk entries by date across notes.
+      const line = a.workspace.cursorLine();
+      if (line != null) {
+        const all = await entries(a);
+        const cur = entryAt(all.filter((e) => e.path === p), p, line);
+        if (cur) {
+          const to = adjacentEntry(all, cur, dir);
+          if (to) await a.workspace.openNote(to.path, { line: to.startLine });
+          else a.ui.notify(dir === 1 ? "This is the last dated entry" : "This is the first dated entry");
+          return;
+        }
+      }
       const n = neighbours(sequenceFor(a, p), (x) => x.path === p);
       const to = dir === 1 ? n.next : n.prev;
       if (to) await a.workspace.openNote(to.path); else a.ui.notify(dir === 1 ? "This is the last note in the sequence" : "This is the first note in the sequence");
@@ -512,27 +588,70 @@ export const threadPlugin: StarbloomPlugin = {
       mount(el, a) {
         const wrap = document.createElement("div"); wrap.className = "ct-panel"; el.appendChild(wrap);
         let path: string | null = a.workspace.activePath();
-        const render = () => {
-          wrap.textContent = "";
-          const h = document.createElement("h4"); h.textContent = "Thread"; wrap.appendChild(h);
-          if (!path || !a.index.notes.has(path)) { const d = document.createElement("div"); d.className = "ct-dim"; d.textContent = "No note open"; wrap.appendChild(d); return; }
-          const seq = sequenceFor(a, path);
-          const n = neighbours(seq, (x) => x.path === path);
-          const folder = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "(vault root)";
-          const pos = document.createElement("div"); pos.className = "ct-pos"; pos.textContent = `${n.index + 1} of ${n.count} in ${folder}`; wrap.appendChild(pos);
-          const link = (label: string, note: IndexedNote | null) => {
-            const x = document.createElement("a");
-            if (!note) { x.className = "ct-dim"; x.style.cursor = "default"; x.textContent = label + " —"; wrap.appendChild(x); return; }
-            x.textContent = `${label} ${note.title}`; x.addEventListener("click", () => void a.workspace.openNote(note.path)); wrap.appendChild(x);
-          };
-          link("←", n.prev); link("→", n.next);
-          const b = document.createElement("button"); b.className = "ct-btn"; b.textContent = "Read folder as thread";
-          b.addEventListener("click", () => { const f = path!.includes("/") ? path!.slice(0, path!.lastIndexOf("/")) : ""; open({ mode: "notes", query: f ? `path:${f}/` : "", order: "asc" }); });
-          wrap.appendChild(b);
+        let gen = 0;
+        const el$ = (tag: string, cls: string, text = "") => { const x = document.createElement(tag); x.className = cls; x.textContent = text; return x; };
+        const render = async () => {
+          const my = ++gen;
+          const h = document.createElement("h4"); h.textContent = "Thread";
+          const out: HTMLElement[] = [h];
+          const finish = () => { if (my === gen) wrap.replaceChildren(...out); };
+          if (!path || !a.index.notes.has(path)) { out.push(el$("div", "ct-dim", "No note open")); finish(); return; }
+          const here = path;
+          const all = await entries(a);
+          if (my !== gen) return;
+          const mine = all.filter((e) => e.path === here).sort(compareEntries);
+          const seq = sequenceFor(a, here);
+          const folder = here.includes("/") ? here.slice(0, here.lastIndexOf("/")) : "";
+          const flat = isFlatVault(folder, seq.length);
+
+          if (mine.length) {
+            out.push(el$("div", "ct-pos", `${mine.length} dated ${mine.length === 1 ? "entry" : "entries"} in this note`));
+            const nav = el$("div", "ct-nav");
+            const day = (dir: 1 | -1) => {
+              const line = a.workspace.cursorLine();
+              const cur = (line != null ? entryAt(mine, here, line) ?? [...mine].reverse().find((e) => e.startLine <= line) : null) ?? mine[0];
+              const d = adjacentDay(all, cur.date, dir);
+              const to = d ? all.filter((e) => e.date === d).sort(compareEntries)[0] : null;
+              if (to) void a.workspace.openNote(to.path, { line: to.startLine });
+              else a.ui.notify(dir === 1 ? "No later day with an entry" : "No earlier day with an entry");
+            };
+            const prev = el$("button", "ct-btn", "← prev day"), next = el$("button", "ct-btn", "next day →");
+            prev.addEventListener("click", () => day(-1)); next.addEventListener("click", () => day(1));
+            nav.append(prev, next); out.push(nav);
+            const list = el$("div", "ct-entries");
+            for (const e of mine) {
+              const x = el$("a", "", formatDateShort(e.date) + (isDateHeading(e.heading) ? "" : " · " + e.heading));
+              x.title = `Line ${e.startLine + 1}`;
+              x.addEventListener("click", () => void a.workspace.openNote(here, { line: e.startLine }));
+              list.appendChild(x);
+            }
+            out.push(list);
+          }
+
+          if (!flat) {
+            const n = neighbours(seq, (x) => x.path === here);
+            out.push(el$("div", "ct-pos", `${n.index + 1} of ${n.count} in ${folder || "(vault root)"}`));
+            const link = (label: string, note: IndexedNote | null) => {
+              const x = document.createElement("a");
+              if (!note) { x.className = "ct-dim"; x.style.cursor = "default"; x.textContent = label + " —"; out.push(x); return; }
+              x.textContent = `${label} ${note.title}`; x.addEventListener("click", () => void a.workspace.openNote(note.path)); out.push(x);
+            };
+            link("←", n.prev); link("→", n.next);
+            const b = el$("button", "ct-btn", "Read folder as thread");
+            b.addEventListener("click", () => open({ mode: "notes", query: folder ? `path:${folder}/` : "", order: "asc" }));
+            out.push(b);
+          }
+          if (mine.length || flat) {
+            const b = el$("button", "ct-btn", "Read journal entries day by day");
+            b.title = "Every dated entry of every note, grouped by day";
+            b.addEventListener("click", () => open({ mode: "entries", query: "", order: "desc" }));
+            out.push(b);
+          }
+          finish();
         };
-        render();
-        const off = a.onChange(() => render());
-        return { refresh(p) { path = p; render(); }, destroy() { off(); } };
+        void render();
+        const off = a.onChange(() => void render());
+        return { refresh(p) { path = p; void render(); }, destroy() { gen++; off(); } };
       },
     });
 

@@ -61,6 +61,7 @@ Writes to `.obsidian/`, `.git/`, `.trash/` are rejected (403). Binds 127.0.0.1 b
 | GET | /api/ai/segments?q= | | `{segments: Segment[]}` |
 | POST | /api/ai/cluster | `{query?, k?, name?, granularity?: "passages"\|"notes", headings?: boolean}` | `{clusters: Cluster[], method}`; notes mode: one segment per note (id `note:<path>`); `headings` (default: on when the scope is mostly the daily folder) adds the heading trail as a weak TF-IDF feature |
 | POST | /api/ai/summarize | `{query?}` or `{blockIds?: ["path#id"]}` | `{summary, method}`; sends at most ~6k characters of excerpts (even sample over time) to `ai.chat` with a 45 s timeout; 400 if chat is not configured, 404 if nothing matches, 502 if the model fails |
+| GET | /api/ai/entries?q=&limit= | | `{entries: DatedEntry[]}`: dated entries (day markers such as `### Nov 22`, `2026-11-22`, `11/22`, `22 Nov`) inside notes in scope, sorted by date; `{path, date, startLine, endLine (exclusive), heading, preview}` |
 | GET | /api/ai/related?path=&limit= | | `{hits: RelatedHit[]}` |
 | GET | /api/ai/retrieve?q=&limit= | | `{hits: RelatedHit[], method}` |
 
@@ -96,6 +97,16 @@ machine unless `ai.chat` / `ai.embeddings` are configured.
 | POST | /api/blocks | `{query, fields}` | `{blocks: Block[]}` |
 | POST | /api/blocks/classify | `{query?, field?, useChat?, limit?}` | `{suggested, method}` |
 | POST | /api/blocks/label | `{path, blockId, field, value, action}` | `{mtime?}` |
+
+### Day markers
+Journals are often long running notes, not one note per day. `core/blocks.ts` treats a heading or a standalone line
+(optionally bold, optionally ending `:`/`-`) that is only a date as a day marker: `Nov 22`, `Tuesday, November 4th, 2026`,
+`22 Nov`, `2026-11-22`, `11/22` (US order; `NUMERIC_DATE_ORDER`). A marker dates every following block until the next
+marker or a non-date heading of the same or higher level. Markers in code fences and dates mid-sentence are ignored.
+A marker without a year takes, in order: the file name's year, frontmatter `date`/`created`, the nearest earlier marker
+with a year, the file mtime's year (rolled back one year if that day would be after mtime). A daily-note file name
+still wins; frontmatter is the fallback for blocks before any marker. `noteEntries(path, src, {mtime})` lists a note's
+entries; the `entries` thread mode reads them across all notes.
 
 ## Server AI module
 `server/ai/index.ts` exports `createAiRoutes(host: AiHost)` returning

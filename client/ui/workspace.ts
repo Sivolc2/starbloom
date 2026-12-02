@@ -275,6 +275,11 @@ export class Workspace implements WorkspaceApi {
     return t && t.kind === "note" ? t.path ?? null : null;
   }
 
+  cursorLine(): number | null {
+    const t = this.activePane.active;
+    return t && t.kind === "note" && t.note ? t.note.cursorLine() : null;
+  }
+
   activeNote(): NoteView | null { return this.activePane.active?.note ?? null; }
   activeTab(): Tab | null { return this.activePane.active; }
 

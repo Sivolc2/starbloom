@@ -47,6 +47,11 @@ export function createAiRoutes(host: AiHost, engine: AiEngine = new AiEngine(hos
           send(res, 200, { segments: await engine.blocks(url.searchParams.get("q") ?? "", {}) });
           break;
         }
+        case "/api/ai/entries": {
+          need("GET");
+          send(res, 200, { entries: engine.entries(url.searchParams.get("q") ?? "", int(url.searchParams.get("limit"), 5000, 1, 20000)) });
+          break;
+        }
         case "/api/ai/cluster": {
           need("POST");
           const b = await readBody(req);

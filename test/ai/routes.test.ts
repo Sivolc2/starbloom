@@ -24,6 +24,28 @@ after(() => { server.closeAllConnections(); server.close(); });
 const get = (p: string) => fetch(base + p).then(async (r) => ({ status: r.status, body: await r.json() as any }));
 const post = (p: string, b: unknown) => fetch(base + p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }).then(async (r) => ({ status: r.status, body: await r.json() as any }));
 
+test("/api/ai/entries lists dated entries inside notes, sorted by date, narrowed by query terms", async () => {
+  const f = {
+    "Journal 2026.md": "# Journal\n\n### Nov 22\n\nwalked by the river\n\n### Nov 20\n\nplanted bulbs\n\n2026-11-22\n\nsecond note that day about rivers\n",
+    "Topic.md": "---\ncreated: 2026-01-01\n---\n## Nov 21\n\nsolo entry\n",
+  };
+  const h2 = makeHost(tmpVault(f), f);
+  const routes = createAiRoutes(h2);
+  const srv = http.createServer(async (req, res) => { if (!(await routes(req, res, new URL(req.url!, "http://x")))) { res.writeHead(404); res.end("{}"); } });
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", () => r()));
+  const b2 = `http://127.0.0.1:${(srv.address() as any).port}`;
+  try {
+    const all = await fetch(b2 + "/api/ai/entries").then((r) => r.json() as Promise<any>);
+    assert.deepEqual(all.entries.map((e: any) => [e.date, e.path]), [["2026-11-20", "Journal 2026.md"], ["2026-11-21", "Topic.md"], ["2026-11-22", "Journal 2026.md"], ["2026-11-22", "Journal 2026.md"]]);
+    assert.deepEqual(Object.keys(all.entries[0]).sort(), ["date", "endLine", "heading", "path", "preview", "startLine"]);
+    assert.match(all.entries[0].preview, /planted bulbs/);
+    const q = await fetch(b2 + "/api/ai/entries?q=" + encodeURIComponent("river")).then((r) => r.json() as Promise<any>);
+    assert.equal(q.entries.length, 2, "only entries whose own text matches");
+    const seg = await fetch(b2 + "/api/ai/segments").then((r) => r.json() as Promise<any>);
+    assert.ok(seg.segments.some((s: any) => s.date === "2026-11-20"), "blocks carry marker dates");
+  } finally { srv.closeAllConnections(); srv.close(); }
+});
+
 test("every route answers with the documented shape", async () => {
   const st = await get("/api/ai/status");
   assert.equal(st.status, 200);

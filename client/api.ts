@@ -1,6 +1,6 @@
 // Typed HTTP client for the Starbloom server. The server implements exactly these routes (see ARCHITECTURE.md).
 import type {
-  VaultSnapshot, SearchResult, Mention, ChangeEvent, IndexedNote, StarbloomConfig, Cluster, RelatedHit, Segment, Block,
+  VaultSnapshot, SearchResult, Mention, ChangeEvent, IndexedNote, StarbloomConfig, Cluster, RelatedHit, Segment, Block, DatedEntry,
 } from "../core/types.ts";
 
 export class ConflictError extends Error {
@@ -82,6 +82,7 @@ export const api = {
     segments: (query = "") => fetch("/api/ai/segments" + q({ q: query })).then((r) => json<{ segments: Segment[] }>(r)),
     cluster: (opts: { query?: string; k?: number; name?: boolean }) =>
       post("/api/ai/cluster", opts).then((r) => json<{ clusters: Cluster[]; method: string }>(r)),
+    entries: (query = "") => fetch("/api/ai/entries" + q({ q: query })).then((r) => json<{ entries: DatedEntry[] }>(r)),
     related: (path: string, limit = 10) => fetch("/api/ai/related" + q({ path, limit })).then((r) => json<{ hits: RelatedHit[] }>(r)),
     /** Blocks matching a search query and optional field filter, e.g. {kind: "decision"}. Includes suggested labels. */
     blocks: (query = "", fields: Record<string, string> = {}) =>
